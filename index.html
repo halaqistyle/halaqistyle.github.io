@@ -2,6 +2,12 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
+  <script>try { if (localStorage.getItem('sb-txpwijwhdlemrkfsahee-auth-token')) document.documentElement.classList.add('booting'); } catch {}</script>
+  <style>
+    html.booting #landingScreen { display: none !important; }
+    html.booting body::after { content: ''; position: fixed; top: calc(50% - 18px); left: calc(50% - 18px); width: 36px; height: 36px; border: 3px solid rgba(234,179,8,0.25); border-top-color: #eab308; border-radius: 50%; animation: boot-spin 0.7s linear infinite; z-index: 100; }
+    @keyframes boot-spin { to { transform: rotate(360deg); } }
+  </style>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>حلاقي ستايل — منصة حجز الصالونات</title>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -1364,11 +1370,7 @@
 
     window.addEventListener('DOMContentLoaded', async () => {
       initStars();
-      loadLocalState();
-      await pullSupabase();
-      if (session) {
-        enterApp();
-      }
+      await boot();
     });
   </script>
 <style>[onclick="openModal('adminTemp')"],[onclick="resetAllData()"]{display:none!important}</style>
@@ -2095,7 +2097,8 @@ function showPlans() {
     + db.barbers.map(b => `<div class="card p-3 text-xs space-y-2"><b>${esc(b.name)}</b><div>${until(b.paid_until)}</div><div class="flex gap-2">${PLANS.map(([m, n]) => `<button class="btn flex-1" onclick="addMonths('${esc(b.id)}',${m})">+ ${n}</button>`).join('')}</div></div>`).join(''));
 }
 async function savePrices() { const val = Object.fromEntries(PLANS.map(([m]) => [m, Math.max(0, +document.getElementById('pr' + m).value || 0)])); if (await run(sb.rpc('set_prices', { val }), 'تم حفظ الأسعار')) showPlans(); }
-async function addMonths(target, m) { if (confirm(`استلمت ${prices[m]} ج.م وتفعّل الاشتراك؟`) && await run(sb.rpc('add_months', { target, m }), 'تم التفعيل')) showPlans(); }
+async function addMonths(target, m) { if (!confirm(`استلمت ${prices[m]} ج.م وتفعّل الاشتراك؟`) || !await run(sb.rpc('add_months', { target, m }))) return;
+  if (await run(sb.rpc('set_salon', { target, ok: true, rej: false }), 'تم التفعيل والموافقة على الصالون')) showPlans(); }
 function showMyPlan() {
   currentModal = null;
   openRawModal(titleBar('👑 اشتراك الصالون') + `<div class="text-xs">${until(mine()?.paid_until)}</div>` + PLANS.map(([m, n]) => `<div class="card p-3 flex justify-between text-xs"><b>${n}</b><span>${Number(prices[m])} ج.م</span></div>`).join('')
@@ -2335,6 +2338,40 @@ openModal = async type => {
   const mail = data?.user?.email || '';
   el('modalCard').insertAdjacentHTML('beforeend', `<label class="text-xs">Gmail لاسترجاع الحساب<input id="linkMail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" value="${isGmail(mail) ? esc(mail) : ''}"></label><button class="btn w-full py-2 text-xs" onclick="linkGmail()">ربط Gmail</button>`);
 };
+</script>
+<script>
+const CACHE_KEY = 'halaqi_cache';
+const saveCache = () => { try { if (session) localStorage.setItem(CACHE_KEY, JSON.stringify({ session, barbers: db.barbers.map(b => ({ ...b, gallery: [] })) })); } catch {} };
+const load16 = loadData;
+loadData = async () => { await load16(); saveCache(); };
+pullSupabase = loadData;
+const logout16 = logout;
+logout = async () => { localStorage.removeItem(CACHE_KEY); await logout16(); };
+async function boot() {
+  const reveal = () => document.documentElement.classList.remove('booting');
+  let cached = false;
+  try {
+    const auth = JSON.parse(localStorage.getItem('sb-txpwijwhdlemrkfsahee-auth-token') || 'null');
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    if (c && auth?.user?.id === c.session.id) {
+      db = Object.assign(defaultDB(), { barbers: c.barbers });
+      session = c.session;
+      enterApp();
+      cached = true;
+      reveal();
+    }
+  } catch { localStorage.removeItem(CACHE_KEY); session = null; }
+  try { await loadData(); } catch { showToast('مفيش اتصال، راجع النت وحاول تاني'); }
+  if (!session) {
+    localStorage.removeItem(CACHE_KEY);
+    if (cached) { clearInterval(presenceHandle); closeModal(); document.getElementById('appShell').classList.add('hidden'); document.getElementById('landingScreen').classList.remove('hidden'); }
+  } else if (!cached) enterApp();
+  else {
+    document.getElementById('menuName').textContent = session.name;
+    renderRoleContent();
+  }
+  reveal();
+}
 </script>
 </body>
 </html>
