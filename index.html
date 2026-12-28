@@ -2373,5 +2373,223 @@ async function boot() {
   reveal();
 }
 </script>
+<style>
+#modalBackdrop.chat-open { padding: 0; z-index: 70; }
+#modalCard.chat-full { max-width: none; width: 100%; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; display: flex; flex-direction: column; overflow: hidden; padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+#chatList { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.bubble { max-width: 80%; flex-shrink: 0; padding: 8px 10px; border-radius: 14px; font-size: 13px; overflow-wrap: anywhere; }
+.bubble.me { margin-left: auto; background: #3f3207; border: 1px solid rgba(234,179,8,0.5); }
+.bubble.them { margin-right: auto; background: #1c1f27; border: 1px solid var(--border); }
+.bubble img, .bubble video { max-width: 100%; max-height: 260px; border-radius: 10px; }
+#adOverlay { position: fixed; inset: 0; z-index: 80; background: #000; }
+#adOverlay video { width: 100%; height: 100%; object-fit: contain; }
+#adClose { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; width: 44px; height: 44px; border-radius: 999px; background: rgba(0,0,0,0.7); color: #fff; border: 1px solid #fff; font-weight: 900; }
+#adSound { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); right: 12px; }
+</style>
+<script>
+/* ===== الشات بطول الشاشة ===== */
+const raw17 = openRawModal;
+const unchat = () => { el('modalCard').classList.remove('chat-full'); el('modalBackdrop').classList.remove('chat-open'); chatKey = null; };
+openRawModal = html => { unchat(); raw17(html); };
+const close17 = closeModal;
+closeModal = () => { unchat(); close17(); };
+
+const fetch17 = fetchMessages;
+fetchMessages = async uid => {
+  const r = await fetch17(uid);
+  if (r.error) return r;
+  const { data, error } = await sb.from('messages').select('id').order('id', { ascending: false }).limit(500);
+  if (!error && msgOwner === uid) { const ids = new Set(data.map(x => x.id)); msgCache = msgCache.filter(m => ids.has(m.id)); }
+  return { data: msgCache };
+};
+const toMsg = m => ({ id: m.id, sender: m.sender, senderId: m.sender_id, threadId: m.thread_id, text: m.body, mediaType: m.media_type, mediaUrl: mediaCache.get(m.id) || null });
+async function refreshChat() {
+  const r = await fetchMessages(session.id);
+  if (r.error || !session) return;
+  db.supportMessages = r.data.map(toMsg);
+  if (currentModal === 'support') renderSupportModal();
+}
+function loadChatMedia(msgs) {
+  const need = msgs.filter(m => m.mediaType && !m.mediaUrl && !mediaCache.has(m.id)).slice(-10).map(m => m.id);
+  if (!need.length) return;
+  need.forEach(id => mediaCache.set(id, null));
+  sb.from('messages').select('id,media_url').in('id', need).then(({ data }) => {
+    if (!data) return need.forEach(id => mediaCache.delete(id));
+    data.forEach(r => mediaCache.set(r.id, r.media_url));
+    db.supportMessages.forEach(m => { if (mediaCache.get(m.id)) m.mediaUrl = mediaCache.get(m.id); });
+    if (currentModal === 'support') renderSupportModal();
+  });
+}
+function bubble(m) {
+  const admin = session.role === 'admin';
+  const own = admin ? m.senderId !== m.threadId : m.senderId === session.id;
+  const url = esc(m.mediaUrl || '');
+  const media = !m.mediaType ? '' : !m.mediaUrl ? '<div>⏳ جاري التحميل...</div>'
+    : m.mediaType === 'image' ? `<img src="${url}">` : m.mediaType === 'video' ? `<video src="${url}" controls playsinline></video>` : `<audio src="${url}" controls style="max-width:100%"></audio>`;
+  return `<div class="bubble ${own ? 'me' : 'them'}">${own ? '' : `<div class="font-bold text-xs" style="color:var(--gold)">${esc(m.sender)}</div>`}${m.text ? `<div>${esc(m.text)}</div>` : ''}${media}${admin ? `<button class="text-[11px]" style="color:var(--danger)" onclick="deleteMessage(${Number(m.id)})">🗑️ حذف</button>` : ''}</div>`;
+}
+let chatKey = null, chatHtml = '';
+renderSupportModal = () => {
+  currentModal = 'support';
+  const admin = session.role === 'admin';
+  const key = admin ? adminThread || 'list' : session.id;
+  if (!el('chatList') || chatKey !== key) {
+    openRawModal(`<div class="flex justify-between items-center gap-2">
+        ${admin && adminThread ? '<button class="btn px-3 py-1 text-xs" onclick="adminThread=null;renderSupportModal()">← المحادثات</button>' : ''}
+        <b style="color:var(--gold); flex:1">${admin && !adminThread ? 'المحادثات' : 'خدمة العملاء'}</b>
+        <button class="btn px-4" aria-label="إغلاق" onclick="closeModal()">✕</button></div>
+      <div id="chatList"></div>
+      ${admin && !adminThread ? '' : `<div id="chatAttachPreview" class="text-[11px]" style="color:var(--gold)"></div>
+      <div class="flex gap-2">
+        <label class="btn px-3 py-2 text-xs">📎<input type="file" accept="image/*,video/*" class="hidden" onchange="handleChatFile(this); this.value=''"></label>
+        <button id="voiceBtn" class="btn px-3 text-xs" onclick="toggleVoiceRecord()"></button>
+        <input id="chatInput" class="input" style="min-width:0" placeholder="اكتب رسالتك..." onkeydown="if(event.key==='Enter') sendSupportMessage()">
+        <button class="btn btn-gold px-4 text-xs" onclick="sendSupportMessage()">إرسال</button>
+      </div>`}`);
+    el('modalCard').classList.add('chat-full');
+    el('modalBackdrop').classList.add('chat-open');
+    chatKey = key; chatHtml = '';
+  }
+  let html;
+  if (admin && !adminThread) {
+    const threads = new Map(db.supportMessages.map(m => [m.threadId, m]));
+    html = [...threads].sort((a, b) => b[1].id - a[1].id).map(([id, m]) => `<button class="btn w-full p-3 text-xs text-right" style="flex-shrink:0" onclick="adminThread='${esc(id)}';renderSupportModal()">${esc(db.supportMessages.find(x => x.threadId === id && x.senderId === id)?.sender || 'مستخدم')}: ${esc((m.text || 'مرفق').slice(0, 40))}</button>`).join('');
+  } else {
+    const msgs = db.supportMessages.filter(m => m.threadId === (admin ? adminThread : session.id));
+    html = msgs.map(bubble).join('');
+    loadChatMedia(msgs);
+    el('chatAttachPreview').textContent = pendingChatAttachment ? 'مرفق جاهز للإرسال' : '';
+    el('voiceBtn').textContent = isRecordingVoice ? '⏹️' : '🎙️';
+  }
+  if (html !== chatHtml) {
+    const box = el('chatList'), bottom = !chatHtml || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = chatHtml = html || '<div class="text-xs text-center py-4">لا توجد رسائل</div>';
+    if (bottom && !(admin && !adminThread)) box.scrollTop = box.scrollHeight;
+  }
+};
+let sending = false;
+sendSupportMessage = async () => {
+  const input = el('chatInput'), text = input.value.trim(), a = pendingChatAttachment;
+  if (sending || (!text && !a)) return;
+  if (a && a.mediaUrl.length >= 1500000) { pendingChatAttachment = null; renderSupportModal(); return showToast('المرفق كبير، أقصى حجم حوالي 1MB'); }
+  sending = true;
+  const { error } = await sb.from('messages').insert({ thread_id: session.role === 'admin' ? adminThread : session.id, sender_id: session.id, sender: session.name, body: text, media_type: a?.mediaType, media_url: a?.mediaUrl });
+  sending = false;
+  if (error) return showToast('تعذر الإرسال: ' + error.message);
+  input.value = ''; pendingChatAttachment = null;
+  await refreshChat();
+};
+async function deleteMessage(id) {
+  if (!confirm('تحذف الرسالة من عند الطرفين؟')) return;
+  const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
+  if (error || !data.length) return showToast('تعذر الحذف، تأكد إنك شغلت ملف SQL');
+  mediaCache.delete(id);
+  await refreshChat();
+}
+setInterval(() => { if (session && !document.hidden && currentModal === 'support') refreshChat(); }, 5000);
+
+/* ===== إخفاء صالون من قائمة الاشتراكات (الاشتراك نفسه مش بيتغير) ===== */
+let showHidden = false;
+async function decorate(selector, redraw) {
+  const { data, error } = await sb.from('hidden_subs').select('salon_id');
+  if (error) return;
+  const hidden = new Set(data.map(x => x.salon_id)), done = new Set();
+  el('modalCard').querySelectorAll(selector).forEach(btn => {
+    const id = btn.getAttribute('onclick').match(/\('([^']+)'/)[1], card = btn.closest('.card');
+    if (done.has(card)) return;
+    done.add(card);
+    if (hidden.has(id) !== showHidden) return card.remove();
+    card.insertAdjacentHTML('beforeend', `<button class="btn w-full py-1.5 text-xs">${showHidden ? '↩️ رجّعه للقائمة' : '🗑️ حذف من القائمة'}</button>`);
+    card.lastElementChild.onclick = async () => {
+      const q = showHidden ? sb.from('hidden_subs').delete().eq('salon_id', id) : sb.from('hidden_subs').insert({ salon_id: id });
+      const { error } = await q;
+      if (error) return showToast('تعذر التنفيذ: ' + error.message);
+      redraw();
+    };
+  });
+  el('modalCard').insertAdjacentHTML('beforeend', `<button class="btn w-full py-2 text-xs">${showHidden ? 'رجوع للقائمة' : 'عرض المحذوفين من القائمة'}</button>`);
+  el('modalCard').lastElementChild.onclick = () => { showHidden = !showHidden; redraw(); };
+}
+const plans17 = showPlans;
+showPlans = () => { plans17(); decorate('[onclick^="addMonths("]', showPlans); };
+const salons17 = showSalons;
+showSalons = () => { salons17(); decorate('[onclick^="setSalon("]', showSalons); };
+
+/* ===== إعلانات الفيديو ===== */
+showAds = async () => {
+  currentModal = null;
+  const { data, error } = await sb.from('video_ads').select('*').order('id', { ascending: false });
+  if (error) return showToast('شغل ملف SQL الأول: ' + error.message);
+  openRawModal(head('إعلانات الفيديو') + `<label class="text-xs">الفيديو (أقصى حجم 50MB)<input id="adFile" type="file" accept="video/mp4,video/webm,video/quicktime" class="input"></label>
+    <label class="text-xs">يظهر كام مرة في اليوم لكل مستخدم<input id="adTimes" type="number" min="1" max="20" value="2" class="input"></label>
+    <button id="adSend" class="btn btn-gold w-full py-2 text-xs" onclick="uploadAd()">إرسال</button>`
+    + data.map(a => `<div class="card p-3 text-xs space-y-2"><video src="${esc(a.url)}" controls preload="metadata" style="width:100%; max-height:160px"></video><div>${Number(a.per_day)} مرات في اليوم</div>${act('حذف الإعلان', `deleteAd(${Number(a.id)})`)}</div>`).join(''));
+};
+async function uploadAd() {
+  const file = el('adFile').files[0], per_day = Math.round(+el('adTimes').value), button = el('adSend');
+  if (!file) return showToast('اختار الفيديو');
+  if (file.size > 50 * 1024 * 1024) return showToast('الفيديو أكبر من 50MB');
+  if (!(per_day >= 1 && per_day <= 20)) return showToast('اكتب عدد من 1 لـ 20');
+  button.disabled = true; button.textContent = 'جاري الرفع...';
+  const path = Date.now() + '.' + (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const up = await sb.storage.from('ad-videos').upload(path, file, { contentType: file.type });
+  let error = up.error;
+  if (!error) {
+    ({ error } = await sb.from('video_ads').insert({ path, per_day, url: sb.storage.from('ad-videos').getPublicUrl(path).data.publicUrl }));
+    if (error) await sb.storage.from('ad-videos').remove([path]);
+  }
+  if (error) { button.disabled = false; button.textContent = 'إرسال'; return showToast('تعذر الرفع: ' + error.message); }
+  showToast('الإعلان اترفع'); showAds();
+}
+async function deleteAd(id) {
+  if (!confirm('تحذف الإعلان؟')) return;
+  const { data, error } = await sb.from('video_ads').delete().eq('id', id).select('path');
+  if (error || !data.length) return showToast('تعذر الحذف');
+  await sb.storage.from('ad-videos').remove([data[0].path]);
+  showAds();
+}
+const AD_GAP = 60 * 60 * 1000; // أقل وقت بين ظهور نفس الإعلان مرتين
+let adBusy = false;
+async function maybeShowAd() {
+  const free = () => session && session.role !== 'admin' && !document.hidden && !el('adOverlay') && el('modalBackdrop').classList.contains('hidden') && document.activeElement?.tagName !== 'INPUT';
+  if (adBusy || !free()) return;
+  adBusy = true;
+  const { data } = await sb.from('video_ads').select('*');
+  adBusy = false;
+  if (!data || !free()) return;
+  const day = new Date().toDateString(), key = 'halaqi_vads_' + session.id;
+  let log = JSON.parse(localStorage.getItem(key) || 'null');
+  if (log?.day !== day) log = { day, ads: {} };
+  const ad = data.filter(a => { const s = log.ads[a.id]; return !s || (s.n < a.per_day && Date.now() - s.last >= AD_GAP); })
+    .sort((a, b) => (log.ads[a.id]?.last || 0) - (log.ads[b.id]?.last || 0))[0];
+  if (!ad) return;
+  document.body.insertAdjacentHTML('beforeend', `<div id="adOverlay"><video playsinline muted loop></video><button id="adClose" disabled>5</button><button id="adSound" class="btn px-3">🔇 تشغيل الصوت</button></div>`);
+  const box = el('adOverlay'), video = box.querySelector('video'), x = el('adClose');
+  let remaining = 5, counted = false;
+  const unlock = () => { x.disabled = false; x.textContent = '✕'; };
+  const tick = setInterval(() => {
+    if (!box.isConnected) return clearInterval(tick);
+    if (!counted || video.paused || document.hidden) return;
+    if (--remaining > 0) x.textContent = remaining; else { clearInterval(tick); unlock(); }
+  }, 1000);
+  x.onclick = () => { clearInterval(tick); box.remove(); };
+  el('adSound').onclick = () => { video.muted = !video.muted; el('adSound').textContent = video.muted ? '🔇 تشغيل الصوت' : '🔊 كتم الصوت'; video.play(); };
+  video.onplaying = () => {
+    if (counted) return;
+    counted = true;
+    log.ads[ad.id] = { n: (log.ads[ad.id]?.n || 0) + 1, last: Date.now() };
+    localStorage.setItem(key, JSON.stringify(log));
+  };
+  video.onerror = () => { clearInterval(tick); box.remove(); };
+  video.muted = true;
+  video.src = ad.url;
+  video.play().catch(unlock);
+  setTimeout(() => { if (!counted) unlock(); }, 8000);
+}
+setTimeout(maybeShowAd, 4000);
+setInterval(maybeShowAd, 30000);
+const logout17 = logout;
+logout = async () => { el('adOverlay')?.remove(); await logout17(); };
+</script>
 </body>
 </html>
