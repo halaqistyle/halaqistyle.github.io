@@ -2591,5 +2591,162 @@ setInterval(maybeShowAd, 30000);
 const logout17 = logout;
 logout = async () => { el('adOverlay')?.remove(); await logout17(); };
 </script>
+<style>
+body:has(#appShell:not(.hidden)) #starCanvas { display: none; }
+.card, #modalBackdrop { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.btn, .video-tile { transition: transform .08s ease, opacity .12s ease; touch-action: manipulation; }
+.btn:active, .video-tile:active { transform: scale(.97); }
+.bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#msgMenu { position: fixed; z-index: 90; display: flex; gap: 4px; padding: 6px; border-radius: 14px; background: #1c1f27; border: 1px solid var(--gold); box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+#msgMenu button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 60px; padding: 8px; font-size: 11px; color: #fff; }
+#msgMenu svg { width: 22px; height: 22px; }
+</style>
+<script>
+/* ===== الشات: ضغطة مطوّلة للنسخ والتعديل والحذف ===== */
+const SVG = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+let pressTimer = null, pressAt = null, editing = null;
+const closeMenu = () => el('msgMenu')?.remove();
+const bubble18 = bubble;
+bubble = m => bubble18(m).replace(/<button[^>]*deleteMessage[^>]*>[^<]*<\/button>/, '').replace('<div class="bubble ', `<div data-id="${Number(m.id)}" class="bubble `);
+function openMsgMenu(node) {
+  closeMenu();
+  const m = db.supportMessages.find(x => x.id === Number(node.dataset.id));
+  if (!m) return;
+  const mine = node.classList.contains('me'), items = [];
+  if (m.text) items.push(['نسخ', '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>', async () => { try { await navigator.clipboard.writeText(m.text); showToast('تم النسخ'); } catch { showToast('تعذر النسخ'); } }]);
+  if (mine && m.text) items.push(['تعديل', '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', () => startEdit(m)]);
+  if (mine || session.role === 'admin') items.push(['حذف', '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', () => deleteMessage(m.id)]);
+  if (!items.length) return;
+  const menu = document.createElement('div');
+  menu.id = 'msgMenu';
+  for (const [label, icon, act] of items) {
+    const b = document.createElement('button');
+    b.innerHTML = SVG(icon) + label;
+    b.onclick = () => { closeMenu(); act(); };
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  const r = node.getBoundingClientRect(), top = r.top - menu.offsetHeight - 6;
+  menu.style.top = (top > 8 ? top : Math.min(r.bottom + 6, innerHeight - menu.offsetHeight - 8)) + 'px';
+  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  navigator.vibrate?.(30);
+}
+const cancelPress = () => clearTimeout(pressTimer);
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('#msgMenu')) closeMenu();
+  const node = e.target.closest('.bubble[data-id]');
+  if (!node || e.target.closest('audio, video')) return;
+  pressAt = [e.clientX, e.clientY];
+  cancelPress();
+  pressTimer = setTimeout(() => openMsgMenu(node), 450);
+});
+document.addEventListener('pointermove', e => { if (pressAt && Math.hypot(e.clientX - pressAt[0], e.clientY - pressAt[1]) > 10) cancelPress(); });
+['pointerup', 'pointercancel'].forEach(n => document.addEventListener(n, cancelPress));
+document.addEventListener('contextmenu', e => { const node = e.target.closest('.bubble[data-id]'); if (node) { e.preventDefault(); openMsgMenu(node); } });
+function stopEdit() { if (editing && el('chatInput')) el('chatInput').value = ''; editing = null; el('editBar')?.remove(); }
+function startEdit(m) {
+  stopEdit();
+  editing = m.id;
+  const input = el('chatInput');
+  input.parentElement.insertAdjacentHTML('beforebegin', '<div id="editBar" class="flex justify-between items-center text-xs" style="color:var(--gold)"><span>✏️ تعديل الرسالة</span><button class="btn px-3" onclick="stopEdit()">✕</button></div>');
+  input.value = m.text;
+  input.focus();
+}
+const send18 = sendSupportMessage;
+sendSupportMessage = async () => {
+  if (!editing) return send18();
+  const body = el('chatInput').value.trim();
+  if (!body) return;
+  const { data, error } = await sb.from('messages').update({ body }).eq('id', editing).select('id');
+  if (error || !data?.length) return showToast('تعذر التعديل، تأكد إنك شغلت ملف SQL');
+  stopEdit();
+  await refreshChat();
+};
+deleteMessage = async id => {
+  if (!confirm('تحذف الرسالة من عند الطرفين؟')) return;
+  const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
+  if (error || !data?.length) return showToast('تعذر الحذف، تأكد إنك شغلت ملف SQL');
+  mediaCache.delete(id);
+  msgCache = msgCache.filter(m => m.id !== id);
+  db.supportMessages = db.supportMessages.filter(m => m.id !== id);
+  renderSupportModal();
+};
+const fetch18 = fetchMessages;
+fetchMessages = async uid => {
+  const r = await fetch18(uid);
+  if (r.error) return r;
+  const { data } = await sb.from('messages').select('id,body').order('id', { ascending: false }).limit(500);
+  if (data) { const bodies = new Map(data.map(x => [x.id, x.body])); msgCache.forEach(m => { if (bodies.has(m.id)) m.body = bodies.get(m.id); }); }
+  return r;
+};
+const close18 = closeModal;
+closeModal = () => { closeMenu(); editing = null; close18(); };
+
+/* ===== زرار تشغيل وإيقاف الإشعارات ===== */
+const pushKey = () => 'halaqi_push_' + session.id;
+const pushOn = () => localStorage.getItem(pushKey()) === '1' && window.Notification?.permission === 'granted';
+const enable18 = enablePush;
+enablePush = async () => {
+  if (pushOn()) {
+    const reg = await navigator.serviceWorker.getRegistration();
+    await (await reg?.pushManager.getSubscription())?.unsubscribe();
+    await sb.from('push_subs').delete().eq('user_id', session.id);
+    localStorage.removeItem(pushKey());
+    showToast('الإشعارات اتقفلت');
+  } else {
+    await enable18();
+    const { data } = await sb.from('push_subs').select('user_id').eq('user_id', session.id);
+    if (data?.length && window.Notification?.permission === 'granted') localStorage.setItem(pushKey(), '1');
+  }
+  renderRoleContent();
+};
+
+/* ===== حذف صور وخدمات فوراً ===== */
+let saving = Promise.resolve();
+removeItem = async (field, i) => {
+  if (!confirm('متأكد من الحذف؟')) return;
+  const salon = mine(), before = salon[field], after = before.filter((_, j) => j !== i), card = el('modalCard'), top = card.scrollTop;
+  salon[field] = after;
+  if (field === 'gallery') galleryCache.set(session.id, after);
+  await openModal('barberGallery');
+  card.scrollTop = top;
+  saving = saving.then(async () => {
+    const { error } = await sb.from('salons').update({ [field]: after }).eq('id', session.id);
+    if (!error) return;
+    galleryCache.delete(session.id);
+    showToast('الحذف ماتحفظش، حاول تاني');
+    await loadData();
+    await openModal('barberGallery');
+  });
+};
+
+/* ===== العداد المؤقت اتشال ===== */
+const load18 = loadData;
+loadData = async () => { await load18(); db.barbers.forEach(b => b.timer = { running: false }); };
+pullSupabase = loadData;
+
+/* ===== النجوم جنب اسم الصالون ===== */
+const list18 = renderClientSalonList;
+renderClientSalonList = preset => {
+  list18(preset);
+  db.barbers.forEach(b => document.querySelectorAll(`#clientSalonList [onclick*="'${b.id}'"]`).forEach(btn => {
+    const name = btn.closest('.card')?.querySelector('.font-extrabold');
+    if (!name || name.querySelector('.stars')) return;
+    btn.querySelectorAll('.text-xs').forEach(x => x.remove());
+    name.insertAdjacentHTML('beforeend', ` <span class="stars text-xs" style="color:var(--gold)">${Number(b.total) ? '⭐ ' + Number(b.average) + ' (' + Number(b.total) + ')' : '☆ مفيش تقييم'}${b.is_open === false ? ' • 🔴 مقفول' : ''}</span>`);
+  }));
+};
+
+const render18 = renderRoleContent;
+renderRoleContent = () => {
+  render18();
+  const main = el('roleContent');
+  main.querySelectorAll('.video-tile').forEach(t => {
+    const action = t.getAttribute('onclick') || '';
+    if (action.includes('barberTimer') || action === 'logout()') t.remove();
+    else if (action === 'enablePush()') t.lastElementChild.textContent = pushOn() ? 'الإشعارات: شغالة' : 'الإشعارات: مقفولة';
+  });
+};
+</script>
 </body>
 </html>
