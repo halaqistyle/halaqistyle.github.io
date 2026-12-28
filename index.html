@@ -2218,5 +2218,123 @@ openModal = async type => {
   document.getElementById('modalCard').insertAdjacentHTML('beforeend', `<label class="text-xs">أقصى عدد أشخاص في الحجز الواحد<input id="maxPpl" type="number" min="1" max="100" class="input" value="${Number(data?.max_people || 20)}"></label><button class="btn w-full py-2 text-xs" onclick="saveMaxPeople()">حفظ العدد</button>`);
 };
 </script>
+<script>
+const el = id => document.getElementById(id);
+const toLatin = t => t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+el('authUsername').insertAdjacentHTML('beforebegin', '<input id="authName" class="input" placeholder="اسمك" maxlength="30">');
+el('authPassword').insertAdjacentHTML('afterend', '<label class="text-xs flex gap-2 items-center"><input type="checkbox" onchange="document.getElementById(\'authPassword\').type = this.checked ? \'text\' : \'password\'"> إظهار كلمة السر</label>');
+function syncAuth() {
+  const register = authMode === 'register';
+  el('authName').style.display = register ? '' : 'none';
+  el('authUsername').placeholder = register ? 'رقم الموبايل (01xxxxxxxxx)' : 'رقم الموبايل أو اسم المستخدم';
+  el('authUsername').inputMode = register ? 'tel' : 'text';
+}
+document.addEventListener('click', () => setTimeout(syncAuth));
+syncAuth();
+handleAuthSubmit = async e => {
+  e.preventDefault();
+  const v = id => el(id).value.trim();
+  const login = toLatin(v('authUsername')), password = v('authPassword'), name = v('authName'), register = authMode === 'register';
+  if (register && name.length < 2) return showToast('اكتب اسمك');
+  if (register && !/^01[0125]\d{8}$/.test(login)) return showToast('اكتب رقم موبايل صحيح من 11 رقم');
+  if (register && password.length < 6) return showToast('كلمة السر 6 حروف على الأقل');
+  const mail = v('authEmail').toLowerCase(), address = register ? mail : login.includes('@') ? login.toLowerCase() : emailOf(login);
+  if (register && !/^[^\s@]+@gmail\.com$/.test(mail)) return showToast('اكتب Gmail صحيح');
+  if (address.indexOf('@') > 64) return showToast('اسم المستخدم طويل');
+  const button = e.submitter; if (button) button.disabled = true;
+  try {
+    const { data, error } = register
+      ? await sb.auth.signUp({ email: address, password, options: { data: { username: `${name} - ${login}`, role: selectedRegisterRole, area: v('authArea'), salon: v('authSalonName') || 'صالون ' + name } } })
+      : await sb.auth.signInWithPassword({ email: address, password });
+    if (error || !data.session) {
+      const m = error?.message || '';
+      return showToast(/already registered/i.test(m) ? 'الـ Gmail ده ليه حساب، دوس تسجيل دخول' : /invalid login/i.test(m) ? 'البيانات أو كلمة السر غلط' : /fetch/i.test(m) ? 'مفيش اتصال، راجع النت وحاول تاني' : 'تعذر الدخول: ' + m);
+    }
+    if (register) await sb.from('profiles').update({ phone: login }).eq('id', data.session.user.id);
+    el('authForm').reset();
+    await loadData();
+    if (session) enterApp();
+  } finally { if (button) button.disabled = false; }
+};
+let showMore = false;
+const MAIN = { client: ['الخريطة', 'إعادة الحجز', 'كتالوج القصات'], barber: ['الطابور المباشر', 'المواعيد', 'العداد المؤقت', 'أعمالي والأسعار'] };
+const render13 = renderRoleContent;
+renderRoleContent = () => {
+  render13();
+  const main = el('roleContent'), tiles = main.querySelector('.video-tiles'), keep = MAIN[session.role];
+  if (!tiles || !keep) return;
+  let extra = 0;
+  tiles.querySelectorAll('.video-tile').forEach(t => { if (!keep.some(k => t.textContent.includes(k))) { extra++; t.style.display = showMore ? '' : 'none'; } });
+  if (session.role === 'client') main.appendChild(tiles);
+  if (extra) tiles.insertAdjacentHTML('afterend', `<button class="btn w-full py-2.5 text-xs" onclick="showMore = !showMore; renderRoleContent()">${showMore ? 'إخفاء ▲' : 'المزيد ▼'}</button>`);
+};
+function fold(title, nodes) {
+  if (!nodes.length) return;
+  const d = document.createElement('details');
+  d.className = 'card p-3 space-y-2 text-xs';
+  d.innerHTML = `<summary class="font-bold">${title}</summary>`;
+  nodes[0].before(d);
+  d.append(...nodes);
+}
+const salon13 = openSalonModal;
+openSalonModal = async id => {
+  await salon13(id);
+  if (session.role !== 'client') return;
+  const day = el('apDay');
+  if (day && !day.closest('details')) fold('📅 عايز تحجز بميعاد؟', [day.previousElementSibling, day, el('apTime'), document.querySelector('#modalCard [onclick^="bookAt"]')]);
+  const stars = [...document.querySelectorAll('#modalCard > .card')].filter(c => c.textContent.includes('⭐') && !c.querySelector('#svc') || c.querySelector('#rvText'));
+  fold('⭐ التقييمات والآراء', stars);
+};
+</script>
+<script>
+el('authUsername').insertAdjacentHTML('afterend', '<input id="authEmail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" maxlength="100">');
+el('authForm').insertAdjacentHTML('beforeend', '<button type="button" id="forgotBtn" class="btn w-full py-2 text-xs" onclick="openForgot()">نسيت كلمة السر؟</button>');
+function syncGmail() {
+  const register = authMode === 'register';
+  el('authEmail').style.display = register ? '' : 'none';
+  el('forgotBtn').style.display = register ? 'none' : '';
+  if (!register) el('authUsername').placeholder = 'Gmail أو رقم الموبايل أو اسم المستخدم';
+}
+document.addEventListener('click', () => setTimeout(syncGmail));
+syncGmail();
+const isGmail = m => /^[^\s@]+@gmail\.com$/.test(m);
+let resetMail = '';
+function openForgot() {
+  openRawModal(`<div class="flex justify-between"><b>استرجاع كلمة السر</b><button class="btn px-3 py-1 text-xs" onclick="closeModal()">إغلاق</button></div>
+    <input id="fgMail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" value="${esc(resetMail)}">
+    <button class="btn w-full py-2 text-xs" onclick="sendCode()">ابعت الكود على Gmail</button>
+    <input id="fgCode" class="input" inputmode="numeric" placeholder="الكود اللي وصلك"><input id="fgPass" type="password" class="input" placeholder="كلمة السر الجديدة">
+    <button class="btn btn-gold w-full py-2" onclick="doRecover()">تغيير كلمة السر</button>`);
+}
+async function sendCode() {
+  resetMail = el('fgMail').value.trim().toLowerCase();
+  if (!isGmail(resetMail)) return showToast('اكتب Gmail صحيح');
+  const { error } = await sb.auth.resetPasswordForEmail(resetMail);
+  showToast(!error ? 'لو الإيميل مسجل هيوصلك كود، بص كمان في Spam' : /rate|seconds/i.test(error.message) ? 'استنى دقيقة وحاول تاني' : 'تعذر الإرسال: ' + error.message);
+}
+async function doRecover() {
+  const email = el('fgMail').value.trim().toLowerCase(), token = toLatin(el('fgCode').value.trim()), password = el('fgPass').value;
+  if (!isGmail(email) || !token || password.length < 6) return showToast('املأ الخانات، وكلمة السر 6 حروف على الأقل');
+  const check = await sb.auth.verifyOtp({ email, token, type: 'recovery' });
+  if (check.error) return showToast('الكود غلط أو انتهى');
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) { await sb.auth.signOut(); return showToast('تعذر التغيير، اطلب كود جديد: ' + error.message); }
+  closeModal(); await loadData(); if (session) enterApp(); showToast('اتغيرت كلمة السر');
+}
+async function linkGmail() {
+  const email = el('linkMail').value.trim().toLowerCase();
+  if (!isGmail(email)) return showToast('اكتب Gmail صحيح');
+  const { error } = await sb.auth.updateUser({ email });
+  showToast(error ? 'تعذر الربط: ' + error.message : 'اتربط، ومن دلوقتي ادخل بالـ Gmail ده');
+}
+const open15 = openModal;
+openModal = async type => {
+  await open15(type);
+  if (type !== 'settings') return;
+  const { data } = await sb.auth.getUser();
+  const mail = data?.user?.email || '';
+  el('modalCard').insertAdjacentHTML('beforeend', `<label class="text-xs">Gmail لاسترجاع الحساب<input id="linkMail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" value="${isGmail(mail) ? esc(mail) : ''}"></label><button class="btn w-full py-2 text-xs" onclick="linkGmail()">ربط Gmail</button>`);
+};
+</script>
 </body>
 </html>
