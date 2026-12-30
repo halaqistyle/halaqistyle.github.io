@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
+  <link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
   <script>try { if (localStorage.getItem('sb-txpwijwhdlemrkfsahee-auth-token')) document.documentElement.classList.add('booting'); } catch {}</script>
   <style>
     html.booting #landingScreen { display: none !important; }
@@ -2242,7 +2243,7 @@ handleAuthSubmit = async e => {
   if (register && !/^01[0125]\d{8}$/.test(login)) return showToast('اكتب رقم موبايل صحيح من 11 رقم');
   if (register && password.length < 6) return showToast('كلمة السر 6 حروف على الأقل');
   const mail = v('authEmail').toLowerCase(), address = register ? mail : login.includes('@') ? login.toLowerCase() : emailOf(login);
-  if (register && !/^[^\s@]+@gmail\.com$/.test(mail)) return showToast('اكتب Gmail صحيح');
+  if (register && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(mail)) return showToast('اكتب Gmail صحيح');
   if (address.indexOf('@') > 64) return showToast('اسم المستخدم طويل');
   const button = e.submitter; if (button) button.disabled = true;
   try {
@@ -2290,7 +2291,7 @@ openSalonModal = async id => {
 };
 </script>
 <script>
-el('authUsername').insertAdjacentHTML('afterend', '<input id="authEmail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" maxlength="100">');
+el('authUsername').insertAdjacentHTML('afterend', '<input id="authEmail" type="email" dir="ltr" class="input" placeholder="yourname@icloud.com / gmail.com" maxlength="100">');
 el('authForm').insertAdjacentHTML('beforeend', '<button type="button" id="forgotBtn" class="btn w-full py-2 text-xs" onclick="openForgot()">نسيت كلمة السر؟</button>');
 function syncGmail() {
   const register = authMode === 'register';
@@ -2300,11 +2301,11 @@ function syncGmail() {
 }
 document.addEventListener('click', () => setTimeout(syncGmail));
 syncGmail();
-const isGmail = m => /^[^\s@]+@gmail\.com$/.test(m);
+const isGmail = m => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(m);
 let resetMail = '';
 function openForgot() {
   openRawModal(`<div class="flex justify-between"><b>استرجاع كلمة السر</b><button class="btn px-3 py-1 text-xs" onclick="closeModal()">إغلاق</button></div>
-    <input id="fgMail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" value="${esc(resetMail)}">
+    <input id="fgMail" type="email" dir="ltr" class="input" placeholder="yourname@icloud.com / gmail.com" value="${esc(resetMail)}">
     <button class="btn w-full py-2 text-xs" onclick="sendCode()">ابعت الكود على Gmail</button>
     <input id="fgCode" class="input" inputmode="numeric" placeholder="الكود اللي وصلك"><input id="fgPass" type="password" class="input" placeholder="كلمة السر الجديدة">
     <button class="btn btn-gold w-full py-2" onclick="doRecover()">تغيير كلمة السر</button>`);
@@ -2336,7 +2337,7 @@ openModal = async type => {
   if (type !== 'settings') return;
   const { data } = await sb.auth.getUser();
   const mail = data?.user?.email || '';
-  el('modalCard').insertAdjacentHTML('beforeend', `<label class="text-xs">Gmail لاسترجاع الحساب<input id="linkMail" type="email" dir="ltr" class="input" placeholder="yourname@gmail.com" value="${isGmail(mail) ? esc(mail) : ''}"></label><button class="btn w-full py-2 text-xs" onclick="linkGmail()">ربط Gmail</button>`);
+  el('modalCard').insertAdjacentHTML('beforeend', `<label class="text-xs">Gmail لاسترجاع الحساب<input id="linkMail" type="email" dir="ltr" class="input" placeholder="yourname@icloud.com / gmail.com" value="${isGmail(mail) ? esc(mail) : ''}"></label><button class="btn w-full py-2 text-xs" onclick="linkGmail()">ربط Gmail</button>`);
 };
 </script>
 <script>
@@ -2747,6 +2748,138 @@ renderRoleContent = () => {
     else if (action === 'enablePush()') t.lastElementChild.textContent = pushOn() ? 'الإشعارات: شغالة' : 'الإشعارات: مقفولة';
   });
 };
+</script>
+<style>
+#modalBackdrop { padding: 0 !important; }
+#modalCard { width: 100% !important; max-width: none !important; height: 100vh; height: 100dvh; max-height: none !important; border-radius: 0 !important; overflow-y: auto; padding-top: calc(14px + env(safe-area-inset-top, 0px)); }
+#modalBackdrop:not(.hidden) { z-index: 70; }
+input, select, textarea { font-size: 16px !important; }
+[onclick*="ownerSecret"], #chatAttachPreview { display: none !important; }
+.bubble { padding: 12px !important; }
+#zoom { position: fixed; inset: 0; z-index: 95; background: #000; touch-action: none; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+#zoom img { max-width: 100%; max-height: 100%; }
+#zoom button { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; width: 44px; height: 44px; border-radius: 99px; background: #222; color: #fff; }
+.avatar { width: 32px; height: 32px; border-radius: 99px; object-fit: cover; display: inline-block; vertical-align: middle; }
+</style>
+<script>
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+const push19 = enablePush;
+enablePush = async () => {
+  if (isIOS && !standalone()) return alert('على الآيفون: من Safari دوس زرار المشاركة، ثم "إضافة إلى الشاشة الرئيسية"، وافتح البرنامج من الأيقونة وفعّل الإشعارات.');
+  await push19();
+  if (currentModal === 'notifications') openModal('notifications');
+};
+const open19 = openModal;
+openModal = async type => {
+  await open19(type);
+  const card = el('modalCard');
+  if (type === 'notifications') {
+    currentModal = type;
+    card.firstElementChild.insertAdjacentHTML('afterend', `<button class="btn btn-gold w-full py-3 text-xs" onclick="enablePush()">${pushOn() ? '🔕 إيقاف إشعارات الموبايل' : '🔔 تشغيل إشعارات الموبايل'}</button>`);
+  }
+  if (type === 'settings') card.insertAdjacentHTML('beforeend', '<label class="btn w-full py-2 text-xs text-center">📷 صورة البروفايل<input type="file" accept="image/*" hidden onchange="saveAvatar(this.files[0])"></label>');
+};
+const myAvatar = () => (db.allUsers || []).find(u => u.id === session?.id)?.avatar;
+async function saveAvatar(file) {
+  if (!file) return;
+  try {
+    const { error } = await sb.from('profiles').update({ avatar: await shrink(file, 140000) }).eq('id', session.id);
+    if (error) return showToast('تعذر الحفظ: ' + error.message);
+    await loadData(); renderRoleContent(); showToast('تم حفظ الصورة');
+  } catch { showToast('تعذر قراءة الصورة'); }
+}
+let avatars = {};
+const load19 = loadData;
+loadData = async () => { await load19(); if (session) avatars = Object.fromEntries(list((await sb.rpc('salon_avatars')).data).map(x => [x.id, x.avatar])); };
+pullSupabase = loadData;
+const list19 = renderClientSalonList;
+renderClientSalonList = preset => {
+  list19(preset);
+  Object.entries(avatars).forEach(([id, src]) => document.querySelectorAll(`#clientSalonList [onclick*="'${id}'"]`).forEach(btn => {
+    const name = btn.closest('.card')?.querySelector('.font-extrabold');
+    if (name && !name.querySelector('.avatar')) name.insertAdjacentHTML('afterbegin', `<img class="avatar" src="${esc(src)}" alt=""> `);
+  }));
+};
+const render19 = renderRoleContent;
+renderRoleContent = () => {
+  render19();
+  el('roleContent').querySelectorAll('[onclick="enablePush()"]').forEach(x => x.remove());
+  const button = document.querySelector('#appShell header [onclick^="toggleProfileMenu"]'), src = myAvatar();
+  if (button && src) button.innerHTML = `<img class="avatar" src="${esc(src)}" alt="حسابي">`;
+};
+/* تكبير الصور */
+document.addEventListener('click', e => {
+  const img = e.target.closest('#modalCard img:not(.avatar):not(.leaflet-tile):not(.leaflet-marker-icon)');
+  if (!img || img.closest('#worldMap')) return;
+  document.body.insertAdjacentHTML('beforeend', '<div id="zoom"><img alt=""><button aria-label="إغلاق">✕</button></div>');
+  const box = el('zoom'), big = box.firstElementChild, points = new Map();
+  big.src = img.src;
+  let scale = 1, x = 0, y = 0, last = 0, tap = 0;
+  const paint = () => { if (scale === 1) x = y = 0; big.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; };
+  box.lastElementChild.onclick = () => box.remove();
+  box.onpointerdown = ev => {
+    if (ev.target.tagName === 'BUTTON') return;
+    points.set(ev.pointerId, ev);
+    if (Date.now() - tap < 300) { scale = scale > 1 ? 1 : 2.5; paint(); }
+    tap = Date.now(); last = 0;
+  };
+  box.onpointermove = ev => {
+    const old = points.get(ev.pointerId);
+    if (!old) return;
+    points.set(ev.pointerId, ev);
+    if (points.size === 2) { const [a, b] = [...points.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (last) scale = Math.min(5, Math.max(1, scale * d / last)); last = d; }
+    else if (scale > 1) { x += ev.clientX - old.clientX; y += ev.clientY - old.clientY; }
+    paint();
+  };
+  box.onpointerup = box.onpointercancel = ev => { points.delete(ev.pointerId); last = 0; };
+});
+/* الفويس */
+const MIC = SVG('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>');
+let rec = null, chunks = [];
+toggleVoiceRecord = async () => {
+  if (rec) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    rec = new MediaRecorder(stream); chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.start(); isRecordingVoice = true;
+    el('chatList').insertAdjacentHTML('afterend', '<div id="recBar" class="flex gap-2 items-center text-xs"><span id="recState" style="flex:1">🔴 جاري التسجيل</span><button class="btn px-3" onclick="pauseRec()" id="recPause">⏸️ إيقاف مؤقت</button><button class="btn px-3" aria-label="مسح" onclick="endRec(false)">🗑️</button><button class="btn btn-gold px-3" onclick="endRec(true)">✔️ تم</button></div>');
+  } catch { showToast('اسمح باستخدام الميكروفون'); }
+};
+function pauseRec() {
+  const paused = rec.state === 'paused';
+  paused ? rec.resume() : rec.pause();
+  el('recPause').textContent = paused ? '⏸️ إيقاف مؤقت' : '▶️ أكمل';
+  el('recState').textContent = paused ? '🔴 جاري التسجيل' : 'متوقف مؤقتاً';
+}
+function endRec(keep) {
+  const r = rec;
+  if (!r) return;
+  rec = null; isRecordingVoice = false; el('recBar')?.remove();
+  r.onstop = () => {
+    r.stream.getTracks().forEach(t => t.stop());
+    if (!keep) return;
+    const reader = new FileReader();
+    reader.onload = () => { pendingChatAttachment = { mediaType: 'audio', mediaUrl: reader.result }; renderSupportModal(); };
+    reader.readAsDataURL(new Blob(chunks, { type: r.mimeType }));
+  };
+  r.stop();
+}
+function dropAttachment() { pendingChatAttachment = null; renderSupportModal(); }
+const chat19 = renderSupportModal;
+let shown = null;
+renderSupportModal = () => {
+  chat19();
+  const mic = el('voiceBtn');
+  if (!mic) return;
+  mic.innerHTML = MIC; mic.setAttribute('aria-label', 'تسجيل صوتي');
+  const a = pendingChatAttachment;
+  if (el('attachBox') && shown === a) return;
+  el('attachBox')?.remove(); shown = a;
+  if (a) el('chatList').insertAdjacentHTML('afterend', `<div id="attachBox" class="flex gap-2 items-center text-xs">${a.mediaType === 'audio' ? `<audio controls src="${esc(a.mediaUrl)}" style="flex:1; min-width:0"></audio>` : '<span style="flex:1">مرفق جاهز للإرسال</span>'}<button class="btn px-3" aria-label="مسح" onclick="dropAttachment()">🗑️</button></div>`);
+};
+const close19 = closeModal;
+closeModal = () => { endRec(false); close19(); };
 </script>
 </body>
 </html>
