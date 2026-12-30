@@ -1353,9 +1353,9 @@
       openModal('adminSecurity');
     }
 
-    function resetAllData() {
+    async function resetAllData() {
       if (session?.role !== 'admin') return;
-      if (!confirm('متأكد إنك عايز تمسح كل البيانات؟')) return;
+      if (!await ask('متأكد إنك عايز تمسح كل البيانات؟')) return;
       db = defaultDB();
       localStorage.removeItem(DB_KEY);
       schedulePushSupabase();
@@ -1536,7 +1536,7 @@ openSalonModal = id => {
   else if (b) addToModal(`<div class="text-xs text-center">${timerTag(b)}</div>`);
 };
 setInterval(() => document.querySelectorAll('[data-end]').forEach(el => el.textContent = left({ endAt: +el.dataset.end })), 500);
-async function removeItem(field, i) { if (confirm('متأكد من الحذف؟') && await patch({ [field]: mine()[field].filter((_, j) => j !== i) }, 'تم الحذف')) openModal('barberGallery'); }
+async function removeItem(field, i) { if (await ask('متأكد من الحذف؟') && await patch({ [field]: mine()[field].filter((_, j) => j !== i) }, 'تم الحذف')) openModal('barberGallery'); }
 async function unblock(i) { if (await run(sb.rpc('unblock_user', { uname: db.blockedUsers[i] }), 'تم فك الحظر')) openModal('adminSecurity'); }
 async function resetPass() {
   const uname = document.getElementById('rpUser').value.trim(), newpass = document.getElementById('rpPass').value.trim();
@@ -1699,7 +1699,7 @@ async function addCatalog() {
   } catch { showToast('تعذر قراءة الصورة'); }
 }
 async function removeCatalog(id) {
-  if (!confirm('تمسح الصورة؟')) return;
+  if (!await ask('تمسح الصورة؟')) return;
   const { error } = await sb.from('catalog').delete().eq('id', id);
   if (error) return showToast('تعذر الحذف');
   catalogCache = null; openCatalog();
@@ -1731,23 +1731,23 @@ function showAds() {
     + db.ads.map(a => row(a.text, '', act('حذف', `removeAd(${Number(a.id)})`))).join(''));
 }
 async function setSalon(target, ok, rej) {
-  if (!ok && !confirm(rej ? 'ترفض الصالون ده؟' : 'توقف الصالون ده؟')) return;
+  if (!ok && !await ask(rej ? 'ترفض الصالون ده؟' : 'توقف الصالون ده؟')) return;
   if (await run(sb.rpc('set_salon', { target, ok, rej }), 'تم')) showSalons();
 }
 async function setBlock(target, val) {
-  if (val && !confirm('تحظر المستخدم ده؟')) return;
+  if (val && !await ask('تحظر المستخدم ده؟')) return;
   const { data, error } = await sb.rpc('set_block', { target, val });
   showToast(data && !error ? 'تم' : 'تعذر التنفيذ');
   await loadData(); showUsers();
 }
 async function changePass(id) {
   const user = db.allUsers.find(u => u.id === id);
-  const newpass = prompt('كلمة السر الجديدة لـ ' + user.username + ' (6 حروف على الأقل)');
+  const newpass = await askText('كلمة السر الجديدة لـ ' + user.username + ' (6 حروف على الأقل)');
   if (!newpass) return;
   const { data, error } = await sb.rpc('reset_password', { uname: user.username, newpass: newpass.trim() });
   showToast(data && !error ? 'تم تغيير كلمة السر' : 'تعذر التغيير');
 }
-async function removeAd(id) { if (confirm('تحذف الإعلان؟') && await run(sb.from('ads').delete().eq('id', id), 'تم الحذف')) showAds(); }
+async function removeAd(id) { if (await ask('تحذف الإعلان؟') && await run(sb.from('ads').delete().eq('id', id), 'تم الحذف')) showAds(); }
 const open4 = openModal;
 openModal = type => {
   const own = session?.role === 'admin' && { adminSubs: showSalons, adminSecurity: showUsers, adminAds: showAds }[type];
@@ -1786,11 +1786,11 @@ addQueueClient = async () => {
   await add5();
 };
 const remove5 = removeQueueClient;
-removeQueueClient = async id => { if (confirm('تحذف العميل من الطابور؟')) await remove5(id); };
+removeQueueClient = async id => { if (await ask('تحذف العميل من الطابور؟')) await remove5(id); };
 serveNextClient = async () => {
   const first = mine()?.queue[0];
   if (!first) return showToast('الطابور فارغ');
-  if (!confirm('تنهي دور ' + first.clientName + '؟')) return;
+  if (!await ask('تنهي دور ' + first.clientName + '؟')) return;
   const { error } = await sb.rpc('serve_entry', { qid: Number(first.id) });
   if (error) return showToast('تعذر التنفيذ: ' + error.message);
   await loadData(); openModal('barberQueue');
@@ -1801,7 +1801,7 @@ serveNextClient = async () => {
 };
 async function editPrice(i) {
   const list = mine().services;
-  const price = prompt('السعر الجديد لـ ' + list[i].name, list[i].price)?.trim();
+  const price = (await askText('السعر الجديد لـ ' + list[i].name, list[i].price))?.trim();
   if (price && await patch({ services: list.map((s, j) => j === i ? { ...s, price } : s) }, 'تم تعديل السعر')) openModal('barberGallery');
 }
 document.addEventListener('input', e => { if (e.target.id === 'newQueueName') typedName = e.target.value; });
@@ -1952,15 +1952,15 @@ openSalonModal = async id => {
     <div>${score?.total ? `⭐ ${Number(score.average)} من 5 (${Number(score.total)} تقييم)` : 'لسه مفيش تقييمات'}</div>
     ${phone ? `<div class="flex gap-2"><a class="btn flex-1 py-2 text-center" href="tel:${phone}">📞 اتصال</a><a class="btn flex-1 py-2 text-center" href="https://wa.me/${intl}" target="_blank" rel="noopener">واتساب</a></div>` : ''}
     <label>الخدمة<select id="svc" class="input">${b.services.map(s => `<option value="${esc(s.name)}">${esc(s.name)} - ${esc(s.price)} ج.م</option>`).join('')}</select></label>
-    <b>أو احجز بميعاد</b><input id="apDay" type="date" class="input" min="${today}" value="${today}"><select id="apTime" class="input"></select>
+    <b>أو احجز بميعاد</b><select id="apDay" class="input">${dayOptions()}</select><select id="apTime" class="input"></select>
     <button class="btn btn-gold w-full py-2" onclick="bookAt('${esc(id)}')">احجز الميعاد</button>
     ${list(v.data).length ? `<div>قيّم الصالون</div><div class="flex gap-1">${[1, 2, 3, 4, 5].map(n => `<button class="btn flex-1" onclick="rate('${esc(id)}',${n})">${n}⭐</button>`).join('')}</div>` : ''}</div>`);
   const taken = list(t.data);
   document.getElementById('apDay').onchange = () => fillSlots(taken);
   fillSlots(taken);
 };
-async function cancelAppt(id) { if (confirm('تلغي الميعاد؟') && await run(sb.from('appointments').delete().eq('id', id), 'تم الإلغاء')) { if (session.role === 'barber') showAppts(); else renderRoleContent(); } }
-async function finishAppt(id) { if (confirm('الميعاد خلص؟') && await run(sb.rpc('finish_appt', { aid: id }), 'تم')) showAppts(); }
+async function cancelAppt(id) { if (await ask('تلغي الميعاد؟') && await run(sb.from('appointments').delete().eq('id', id), 'تم الإلغاء')) { if (session.role === 'barber') showAppts(); else renderRoleContent(); } }
+async function finishAppt(id) { if (await ask('الميعاد خلص؟') && await run(sb.rpc('finish_appt', { aid: id }), 'تم')) showAppts(); }
 const apptCard = a => `<div class="card p-3 text-xs space-y-2"><b>${esc(session.role === 'barber' ? a.client_name : db.barbers.find(b => b.id === a.salon_id)?.name || 'صالون')}</b><div>📅 ${when(a.at)}${a.service ? ' • ' + esc(a.service) : ''}${a.people > 1 ? ' • ' + Number(a.people) + ' أفراد' : ''}${a.note ? ' • ✂️ ' + esc(a.note) : ''}</div><div class="flex gap-2">${session.role === 'barber' ? `<button class="btn btn-gold px-3 py-1" onclick="finishAppt(${Number(a.id)})">تم</button>` : ''}<button class="btn px-3 py-1" onclick="cancelAppt(${Number(a.id)})">إلغاء</button></div></div>`;
 function showAppts() { currentModal = null; openRawModal(titleBar('📅 المواعيد') + (appts.map(apptCard).join('') || '<div class="text-xs">مفيش مواعيد</div>')); }
 async function showReport() {
@@ -1973,7 +1973,7 @@ async function showReport() {
 }
 async function savePhone() { await patch({ phone: document.getElementById('phoneIn').value.trim() }, 'تم حفظ الرقم'); }
 async function addMinutes(i) {
-  const s = mine().services, min = prompt('مدة "' + s[i].name + '" بالدقايق', s[i].min || 20)?.trim();
+  const s = mine().services, min = (await askText('مدة "' + s[i].name + '" بالدقايق', s[i].min || 20))?.trim();
   if (min && await patch({ services: s.map((x, j) => j === i ? { ...x, min } : x) }, 'تم')) openModal('barberGallery');
 }
 const open8 = openModal;
@@ -2060,7 +2060,7 @@ openModal = async type => {
   if (type !== 'settings' || session.role !== 'barber') return;
   const b = mine();
   document.getElementById('modalCard').insertAdjacentHTML('beforeend', `<div class="card p-3 space-y-2 text-xs"><b>مواعيد الشغل</b>
-    <label>من<input id="hFrom" type="time" class="input" value="${esc(b.open_from || '10:00')}"></label><label>إلى<input id="hTo" type="time" class="input" value="${esc(b.open_to || '22:00')}"></label>
+    <label>من<select id="hFrom" class="input">${timeOptions(b.open_from || '10:00')}</select></label><label>إلى<select id="hTo" class="input">${timeOptions(b.open_to || '22:00')}</select></label>
     <label>يوم الإجازة<select id="hOff" class="input"><option value="-1">مفيش</option>${DAYS.map((d, i) => `<option value="${i}" ${b.off_day === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
     <label>أسماء الحلاقين (بينهم فاصلة)<input id="hStaff" class="input" value="${esc((b.staff || []).join('، '))}"></label>
     <button class="btn btn-gold w-full py-2" onclick="saveHours()">حفظ المواعيد</button></div>`);
@@ -2098,7 +2098,7 @@ function showPlans() {
     + db.barbers.map(b => `<div class="card p-3 text-xs space-y-2"><b>${esc(b.name)}</b><div>${until(b.paid_until)}</div><div class="flex gap-2">${PLANS.map(([m, n]) => `<button class="btn flex-1" onclick="addMonths('${esc(b.id)}',${m})">+ ${n}</button>`).join('')}</div></div>`).join(''));
 }
 async function savePrices() { const val = Object.fromEntries(PLANS.map(([m]) => [m, Math.max(0, +document.getElementById('pr' + m).value || 0)])); if (await run(sb.rpc('set_prices', { val }), 'تم حفظ الأسعار')) showPlans(); }
-async function addMonths(target, m) { if (!confirm(`استلمت ${prices[m]} ج.م وتفعّل الاشتراك؟`) || !await run(sb.rpc('add_months', { target, m }))) return;
+async function addMonths(target, m) { if (!await ask(`استلمت ${prices[m]} ج.م وتفعّل الاشتراك؟`) || !await run(sb.rpc('add_months', { target, m }))) return;
   if (await run(sb.rpc('set_salon', { target, ok: true, rej: false }), 'تم التفعيل والموافقة على الصالون')) showPlans(); }
 function showMyPlan() {
   currentModal = null;
@@ -2106,7 +2106,7 @@ function showMyPlan() {
     + '<div class="text-xs">ادفع للإدارة وابعتلهم في الشات علشان يفعّلوا الاشتراك.</div><button class="btn btn-gold w-full py-2 text-xs" onclick="openModal(\'support\')">فتح الشات</button>');
 }
 async function noShow(kind, rid) {
-  if (!confirm('العميل ماجاش؟') || !await run(sb.rpc('no_show', { kind, rid }), 'تم التسجيل')) return;
+  if (!await ask('العميل ماجاش؟') || !await run(sb.rpc('no_show', { kind, rid }), 'تم التسجيل')) return;
   if (kind === 'queue') openModal('barberQueue'); else showAppts();
 }
 function clientTools(kind, rows) {
@@ -2277,6 +2277,7 @@ function fold(title, nodes) {
   const d = document.createElement('details');
   d.className = 'card p-3 space-y-2 text-xs';
   d.innerHTML = `<summary class="font-bold">${title}</summary>`;
+  nodes = nodes.flatMap(n => n.dataset?.app ? [n, n.nextElementSibling] : [n]);
   nodes[0].before(d);
   d.append(...nodes);
 }
@@ -2481,7 +2482,7 @@ sendSupportMessage = async () => {
   await refreshChat();
 };
 async function deleteMessage(id) {
-  if (!confirm('تحذف الرسالة من عند الطرفين؟')) return;
+  if (!await ask('تحذف الرسالة من عند الطرفين؟')) return;
   const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
   if (error || !data.length) return showToast('تعذر الحذف، تأكد إنك شغلت ملف SQL');
   mediaCache.delete(id);
@@ -2543,7 +2544,7 @@ async function uploadAd() {
   showToast('الإعلان اترفع'); showAds();
 }
 async function deleteAd(id) {
-  if (!confirm('تحذف الإعلان؟')) return;
+  if (!await ask('تحذف الإعلان؟')) return;
   const { data, error } = await sb.from('video_ads').delete().eq('id', id).select('path');
   if (error || !data.length) return showToast('تعذر الحذف');
   await sb.storage.from('ad-videos').remove([data[0].path]);
@@ -2664,7 +2665,7 @@ sendSupportMessage = async () => {
   await refreshChat();
 };
 deleteMessage = async id => {
-  if (!confirm('تحذف الرسالة من عند الطرفين؟')) return;
+  if (!await ask('تحذف الرسالة من عند الطرفين؟')) return;
   const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
   if (error || !data?.length) return showToast('تعذر الحذف، تأكد إنك شغلت ملف SQL');
   mediaCache.delete(id);
@@ -2705,7 +2706,7 @@ enablePush = async () => {
 /* ===== حذف صور وخدمات فوراً ===== */
 let saving = Promise.resolve();
 removeItem = async (field, i) => {
-  if (!confirm('متأكد من الحذف؟')) return;
+  if (!await ask('متأكد من الحذف؟')) return;
   const salon = mine(), before = salon[field], after = before.filter((_, j) => j !== i), card = el('modalCard'), top = card.scrollTop;
   salon[field] = after;
   if (field === 'gallery') galleryCache.set(session.id, after);
@@ -2765,7 +2766,7 @@ input, select, textarea { font-size: 16px !important; }
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const push19 = enablePush;
 enablePush = async () => {
-  if (isIOS && !standalone()) return alert('على الآيفون: من Safari دوس زرار المشاركة، ثم "إضافة إلى الشاشة الرئيسية"، وافتح البرنامج من الأيقونة وفعّل الإشعارات.');
+  if (isIOS && !standalone()) return dialog('على الآيفون: من Safari دوس زرار المشاركة، ثم "إضافة إلى الشاشة الرئيسية"، وافتح البرنامج من الأيقونة وفعّل الإشعارات.', undefined, true);
   await push19();
   if (currentModal === 'notifications') openModal('notifications');
 };
@@ -2775,7 +2776,7 @@ openModal = async type => {
   const card = el('modalCard');
   if (type === 'notifications') {
     currentModal = type;
-    card.firstElementChild.insertAdjacentHTML('afterend', `<button class="btn btn-gold w-full py-3 text-xs" onclick="enablePush()">${pushOn() ? '🔕 إيقاف إشعارات الموبايل' : '🔔 تشغيل إشعارات الموبايل'}</button>`);
+    card.firstElementChild.insertAdjacentHTML('afterend', `<button class="btn w-full py-3 px-3 text-xs flex items-center justify-between" role="switch" aria-checked="${pushOn()}" onclick="enablePush()"><span>إشعارات الموبايل</span><span class="switch ${pushOn() ? 'on' : ''}"></span></button>`);
   }
   if (type === 'settings') card.insertAdjacentHTML('beforeend', '<label class="btn w-full py-2 text-xs text-center">📷 صورة البروفايل<input type="file" accept="image/*" hidden onchange="saveAvatar(this.files[0])"></label>');
 };
@@ -2880,6 +2881,98 @@ renderSupportModal = () => {
 };
 const close19 = closeModal;
 closeModal = () => { endRec(false); close19(); };
+</script>
+<style>#profileMenu, #profileMenu.card { background: #111318 !important; }</style>
+<script>
+/* صورة البروفايل من قايمة الحساب بس */
+el('profileMenu').insertAdjacentHTML('afterbegin', '<label id="photoPick" class="btn w-full py-2 text-xs flex items-center justify-center gap-2" style="cursor:pointer"><img id="menuAvatar" class="avatar hidden" alt=""><span>Add photo</span><span aria-hidden="true">📷</span><input type="file" accept="image/*" hidden onchange="saveAvatar(this.files[0]); this.value=\'\'"></label>');
+const open20 = openModal;
+openModal = async type => {
+  await open20(type);
+  if (type === 'settings') el('modalCard').querySelector('input[type="file"][onchange^="saveAvatar"]')?.parentElement.remove();
+};
+const render20 = renderRoleContent;
+renderRoleContent = () => {
+  render20();
+  const src = myAvatar(), img = el('menuAvatar');
+  img.classList.toggle('hidden', !src);
+  if (src) img.src = src;
+};
+</script>
+<style>
+#starCanvas { display: none !important; }
+#authScreen { padding: 0 !important; justify-content: stretch !important; }
+#authScreen > * { width: 100% !important; max-width: none !important; min-height: 100vh; min-height: 100dvh; margin: 0 !important; border-radius: 0 !important; border: 0 !important; padding-top: calc(20px + env(safe-area-inset-top, 0px)) !important; display: flex; flex-direction: column; justify-content: center; }
+.switch { width: 56px; height: 32px; border-radius: 99px; background: #cf2638; position: relative; flex: none; transition: background .15s; }
+.switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 99px; background: #fff; transition: transform .15s; }
+.switch.on { background: #22a447; }
+.switch.on::after { transform: translateX(24px); }
+.sheet { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.sheet > div { width: 100%; max-width: 380px; max-height: 75vh; overflow-y: auto; background: #111318; border: 1px solid var(--gold); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.pick { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: right; }
+</style>
+<script>
+/* رسايل البرنامج بدل رسايل المتصفح */
+function sheet(title) {
+  const back = document.createElement('div');
+  back.className = 'sheet';
+  back.innerHTML = '<div role="dialog" aria-modal="true"></div>';
+  const box = back.firstChild, head = document.createElement('b');
+  head.textContent = title;
+  box.appendChild(head);
+  document.body.appendChild(back);
+  return { back, box };
+}
+function dialog(message, value, onlyOk) {
+  return new Promise(done => {
+    const { back, box } = sheet(message), isText = value !== undefined;
+    box.insertAdjacentHTML('beforeend', (isText ? '<input class="input">' : '') + `<div class="flex gap-2"><button class="btn btn-gold flex-1 py-2">${onlyOk ? 'حسناً' : 'تأكيد'}</button>${onlyOk ? '' : '<button class="btn flex-1 py-2">إلغاء</button>'}</div>`);
+    const input = box.querySelector('input'), [yes, no] = box.querySelectorAll('button');
+    if (input) { input.value = value; input.focus(); }
+    const end = result => { back.remove(); done(result); };
+    yes.onclick = () => end(isText ? input.value : true);
+    if (no) no.onclick = () => end(isText ? null : false);
+  });
+}
+const ask = message => dialog(message);
+const askText = (message, value = '') => dialog(message, String(value));
+/* قوائم الاختيار بشكل البرنامج */
+function enhance(select) {
+  if (select.dataset.app) return;
+  select.dataset.app = '1';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'input pick';
+  const paint = () => { button.textContent = (select.selectedOptions[0]?.textContent || 'اختار') + ' ▾'; };
+  const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(select, 'value', { get: () => native.get.call(select), set: v => { native.set.call(select, v); paint(); } });
+  select.style.display = 'none';
+  select.after(button);
+  new MutationObserver(paint).observe(select, { childList: true });
+  select.addEventListener('change', paint);
+  paint();
+  button.onclick = e => {
+    e.preventDefault();
+    const { back, box } = sheet('اختار');
+    [...select.options].forEach(option => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'btn pick px-3 py-3';
+      row.textContent = option.textContent + (option.selected ? '  ✓' : '');
+      row.onclick = () => { select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); back.remove(); };
+      box.appendChild(row);
+    });
+    back.onclick = ev => { if (ev.target === back) back.remove(); };
+  };
+}
+new MutationObserver(() => document.querySelectorAll('select:not([data-app])').forEach(enhance)).observe(document.body, { childList: true, subtree: true });
+document.querySelectorAll('select').forEach(enhance);
+const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
+  const d = new Date(Date.now() + i * 864e5), v = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  return `<option value="${v}">${d.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}</option>`;
+}).join('');
+const timeOptions = chosen => Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`).concat('23:59')
+  .map(t => `<option ${t === chosen ? 'selected' : ''}>${t}</option>`).join('');
 </script>
 </body>
 </html>
