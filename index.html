@@ -2812,9 +2812,12 @@ renderRoleContent = () => {
 document.addEventListener('click', e => {
   const img = e.target.closest('#modalCard img:not(.avatar):not(.leaflet-tile):not(.leaflet-marker-icon)');
   if (!img || img.closest('#worldMap')) return;
+  openZoom(img.src);
+});
+function openZoom(src) {
   document.body.insertAdjacentHTML('beforeend', '<div id="zoom"><img alt=""><button aria-label="إغلاق">✕</button></div>');
   const box = el('zoom'), big = box.firstElementChild, points = new Map();
-  big.src = img.src;
+  big.src = src;
   let scale = 1, x = 0, y = 0, last = 0, tap = 0;
   const paint = () => { if (scale === 1) x = y = 0; big.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; };
   box.lastElementChild.onclick = () => box.remove();
@@ -2833,7 +2836,7 @@ document.addEventListener('click', e => {
     paint();
   };
   box.onpointerup = box.onpointercancel = ev => { points.delete(ev.pointerId); last = 0; };
-});
+}
 /* الفويس */
 const MIC = SVG('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>');
 let rec = null, chunks = [];
@@ -2973,6 +2976,54 @@ const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
 }).join('');
 const timeOptions = chosen => Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`).concat('23:59')
   .map(t => `<option ${t === chosen ? 'selected' : ''}>${t}</option>`).join('');
+</script>
+<script>
+const headerButton = document.querySelector('#appShell header [onclick^="toggleProfileMenu"]'), headerIcon = headerButton.innerHTML;
+el('photoPick').insertAdjacentHTML('afterend', '<button type="button" id="photoRemove" class="btn w-full py-2 text-xs hidden" onclick="removeAvatar()">Remove photo 🗑️</button>');
+async function removeAvatar() {
+  if (!await ask('تشيل صورة البروفايل؟')) return;
+  const { error } = await sb.from('profiles').update({ avatar: null }).eq('id', session.id);
+  if (error) return showToast('تعذر الحذف: ' + error.message);
+  const me = (db.allUsers || []).find(u => u.id === session.id);
+  if (me) me.avatar = null;
+  delete avatars[session.id];
+  renderRoleContent();
+  showToast('اتشالت الصورة');
+}
+const render22 = renderRoleContent;
+renderRoleContent = () => {
+  render22();
+  const src = myAvatar();
+  el('photoRemove').classList.toggle('hidden', !src);
+  if (!src) { headerButton.innerHTML = headerIcon; el('menuAvatar').removeAttribute('src'); }
+};
+</script>
+<style>
+#voiceBtn { color: var(--gold); display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; flex: none; padding: 0 !important; }
+#voiceBtn svg { width: 24px !important; height: 24px !important; flex: none; display: block; }
+img.avatar { cursor: zoom-in; }
+</style>
+<script>
+/* المفتاح يتحرك فوراً والشغل يكمل في الخلفية */
+const push23 = enablePush;
+let pushBusy = false;
+enablePush = async () => {
+  if (pushBusy) return;
+  pushBusy = true;
+  const knob = () => document.querySelector('#modalCard .switch');
+  knob()?.classList.toggle('on', !pushOn());
+  try { await push23(); }
+  catch { showToast('تعذر تغيير الإشعارات، حاول تاني'); }
+  finally { pushBusy = false; knob()?.classList.toggle('on', pushOn()); }
+};
+/* تكبير صورة البروفايل */
+document.addEventListener('click', e => {
+  const img = e.target.closest('img.avatar');
+  if (!img || img.closest('#appShell header [onclick^="toggleProfileMenu"]')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openZoom(img.src);
+}, true);
 </script>
 </body>
 </html>
