@@ -1377,7 +1377,26 @@
 <style>[onclick="openModal('adminTemp')"],[onclick="resetAllData()"]{display:none!important}</style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const sb = supabase.createClient('https://txpwijwhdlemrkfsahee.supabase.co', 'sb_publishable_TtI1Sj5MK9XEJ7t-XsDKew_nQ1GZLGk');
+/* تخزين مؤقت: البيانات اللي مش بتتغير كتير ماتتحملش كل 10 ثواني */
+const memo = new Map();
+const MINUTES = { salon_avatars: 30, profiles: 5, app_settings: 2, ads: 1, visits: 2, salon_extra: 2, salon_info: 2, salons: 0.5, appointments: 0.5, wait_minutes: 0.5 };
+const liveRpc = ['queue_counts', 'my_bookings', 'taken_slots', 'taken_staff', 'my_clients', 'salon_reviews', 'salon_rating', 'ping'];
+async function cachedFetch(input, init = {}) {
+  const url = new URL(typeof input === 'string' ? input : input.url), method = (init.method || 'GET').toUpperCase();
+  const rpc = url.pathname.includes('/rest/v1/rpc/'), name = url.pathname.split('/').pop();
+  const read = url.pathname.includes('/rest/v1/') && (method === 'GET' || (rpc && (name in MINUTES || liveRpc.includes(name))));
+  if (!read) { if (name !== 'ping') memo.clear(); return fetch(input, init); }
+  let minutes = MINUTES[name] || 0;
+  if (name === 'messages' && url.searchParams.get('select') === 'id,body') minutes = document.getElementById('chatInput') ? 0.25 : 5;
+  if (!minutes) return fetch(input, init);
+  const key = [url.href, init.body || '', new Headers(init.headers).get('authorization'), new Headers(init.headers).get('accept')].join('|');
+  const hit = memo.get(key);
+  if (hit && hit.until > Date.now()) return hit.response.clone();
+  const response = await fetch(input, init);
+  if (response.ok) memo.set(key, { until: Date.now() + minutes * 60000, response: response.clone() });
+  return response;
+}
+const sb = supabase.createClient('https://txpwijwhdlemrkfsahee.supabase.co', 'sb_publishable_TtI1Sj5MK9XEJ7t-XsDKew_nQ1GZLGk', { global: { fetch: cachedFetch } });
 const emailOf = u => 'u' + [...new TextEncoder().encode(u.toLowerCase())].map(x => x.toString(16).padStart(2,'0')).join('') + '@halaqi-users.com';
 async function run(q, ok) {
   const { error } = await q;
