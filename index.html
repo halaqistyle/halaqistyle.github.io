@@ -1380,7 +1380,7 @@
 /* تخزين مؤقت: البيانات اللي مش بتتغير كتير ماتتحملش كل 10 ثواني */
 const memo = new Map();
 const MINUTES = { salon_avatars: 30, profiles: 5, app_settings: 2, ads: 1, visits: 2, salon_extra: 2, salon_info: 2, salons: 0.5, appointments: 0.5, wait_minutes: 0.5 };
-const liveRpc = ['queue_counts', 'my_bookings', 'taken_slots', 'taken_staff', 'my_clients', 'salon_reviews', 'salon_rating', 'ping', 'visit_counts', 'free_slots'];
+const liveRpc = ['queue_counts', 'my_bookings', 'taken_slots', 'taken_staff', 'my_clients', 'salon_reviews', 'salon_rating', 'ping', 'visit_counts', 'free_slots', 'my_noshows', 'my_visits'];
 async function cachedFetch(input, init = {}) {
   const url = new URL(typeof input === 'string' ? input : input.url), method = (init.method || 'GET').toUpperCase();
   const rpc = url.pathname.includes('/rest/v1/rpc/'), name = url.pathname.split('/').pop();
@@ -3060,7 +3060,7 @@ async function loadSlots(id) {
   const { data, error } = await sb.rpc('free_slots', { s: id, d: day.value, st: val('stf'), svc: val('svc'), ppl: +val('ppl') || 1 });
   if (run !== slotRun || el('apTime') !== box) return;
   if (error) { box.innerHTML = '<option value="">تعذر تحميل المواعيد</option>'; return; }
-  box.innerHTML = list(data).map(t => `<option value="${esc(t)}">${new Date(t).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })}</option>`).join('') || '<option value="">مفيش وقت فاضي يكفي في اليوم ده</option>';
+  box.innerHTML = list(data).map(t => `<option value="${esc(t)}">${new Date(t).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })}${new Date(t).getDate() !== +day.value.slice(8) ? ' (بعد نص الليل)' : ''}</option>`).join('') || '<option value="">مفيش وقت فاضي يكفي في اليوم ده</option>';
 }
 const salon30 = openSalonModal;
 openSalonModal = async id => {
@@ -3124,6 +3124,154 @@ showReport = async () => {
   data.forEach(x => { const k = x.staff || 'غير محدد', t = by.get(k) || [0, 0]; by.set(k, [t[0] + 1, t[1] + Number(x.price)]); });
   el('modalCard').insertAdjacentHTML('beforeend', `<div class="card p-3 space-y-2 text-xs"><b>كل حلاق الشهر ده</b>${[...by].map(([n, [count, sum]]) => `<div class="flex justify-between"><span>${esc(n)}</span><span>${count} زبون • ${sum} ج.م</span></div>`).join('')}</div>`);
 };
+</script>
+<script>
+/* ===== بعد نص الليل: نضيف وردية امبارح لو لسه شغالة ===== */
+function addLastShift(salon) {
+  const day = el('apDay'), from = salon?.open_from, to = salon?.open_to;
+  const now = new Date(), time = now.toTimeString().slice(0, 5);
+  if (!day || !from || !to || to > from || time >= to) return;
+  const y = new Date(now - 864e5), v = new Date(y - y.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  if (day.querySelector(`option[value="${v}"]`)) return;
+  day.insertAdjacentHTML('afterbegin', `<option value="${v}">الليلة دي (بعد نص الليل)</option>`);
+  day.value = v;
+}
+saveHours = async () => {
+  const v = id => el(id).value;
+  if (v('hFrom') === v('hTo')) return showToast('وقت الفتح والقفل لازم يكونوا مختلفين');
+  await patch({ open_from: v('hFrom'), open_to: v('hTo'), off_day: +v('hOff'), staff: v('hStaff').split(/[,،]/).map(x => x.trim()).filter(Boolean) }, 'تم الحفظ');
+};
+
+/* ===== حجز يدوي ===== */
+function openManual() {
+  const b = mine();
+  if (!b.services.length) return showToast('ضيف خدمة الأول من أعمالي والأسعار');
+  currentModal = null;
+  openRawModal(titleBar('➕ حجز يدوي') + `<input id="mnName" class="input" maxlength="40" placeholder="اسم العميل">
+    <label class="text-xs">الخدمة<select id="svc" class="input">${b.services.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select></label>
+    <label class="text-xs">الحلاق<select id="stf" class="input"><option value="">أي حلاق</option>${(b.staff || []).map(n => `<option>${esc(n)}</option>`).join('')}</select></label>
+    <label class="text-xs">عدد الأفراد<input id="ppl" type="number" min="1" value="1" class="input"></label>
+    <label class="text-xs">اليوم<select id="apDay" class="input">${dayOptions()}</select></label>
+    <label class="text-xs">الوقت<select id="apTime" class="input"></select></label>
+    <button class="btn btn-gold w-full py-2" onclick="saveManual()">احجز</button>`);
+  addLastShift(b);
+  ['apDay', 'stf', 'svc', 'ppl'].forEach(k => el(k).onchange = () => loadSlots(session.id));
+  loadSlots(session.id);
+}
+async function saveManual() {
+  const who = el('mnName').value.trim(), t = el('apTime').value;
+  if (!who) return showToast('اكتب اسم العميل');
+  if (!t) return showToast('اختار ميعاد');
+  if (await run(sb.rpc('barber_book', { who, svc: val('svc'), st: val('stf'), ppl: +val('ppl') || 1, t }), 'تم الحجز')) showAppts();
+}
+const appts40 = showAppts;
+showAppts = () => {
+  appts40();
+  if (session.role === 'barber') el('modalCard').firstElementChild.insertAdjacentHTML('afterend', '<button class="btn btn-gold w-full py-2 text-xs" onclick="openManual()">➕ حجز يدوي (تليفون)</button>');
+};
+
+/* ===== العملاء اللي ماجوش ===== */
+async function showNoShows() {
+  const { data, error } = await sb.rpc('my_noshows');
+  if (error) return showToast('تعذر التحميل: ' + error.message);
+  currentModal = null;
+  openRawModal(titleBar('🚫 اللي ماجوش') + (list(data).map(x => `<div class="card p-3 text-xs flex items-center justify-between gap-2"><span>${esc(x.name)} • ${Number(x.n)} مرة${x.n >= 3 ? ' (محظور)' : ''}</span><button class="btn px-3 py-1" onclick="resetNoShow('${esc(x.client_id)}')">مسح</button></div>`).join('') || '<div class="text-xs text-center">مفيش حد</div>'));
+}
+async function resetNoShow(c) {
+  if (await ask('تمسح مرات الغياب للعميل ده؟') && await run(sb.rpc('reset_noshow', { c }), 'تم')) showNoShows();
+}
+
+/* ===== سجل الزيارات ===== */
+async function showHistory() {
+  const { data, error } = await sb.rpc('my_visits');
+  if (error) return showToast('تعذر التحميل: ' + error.message);
+  currentModal = null;
+  openRawModal(titleBar('🧾 سجل زياراتي') + (list(data).map(v => `<div class="card p-3 text-xs space-y-1"><b>${esc(v.salon || 'صالون')}</b><div>${when(v.visited)}</div><div>${esc(v.service || '')}${v.staff ? ' • مع ' + esc(v.staff) : ''} • ${Number(v.price)} ج.م</div></div>`).join('') || '<div class="text-xs text-center">لسه مفيش زيارات</div>'));
+}
+const render40 = renderRoleContent;
+renderRoleContent = () => {
+  render40();
+  const tiles = el('roleContent').querySelector('.video-tiles');
+  if (!tiles || session.role === 'admin') return;
+  tiles.insertAdjacentHTML('beforeend', session.role === 'barber' ? tile('🚫', 'اللي ماجوش', 'showNoShows()') : tile('🧾', 'سجل زياراتي', 'showHistory()'));
+  if (!showMore) tiles.lastElementChild.style.display = 'none';
+};
+
+/* ===== الاتجاهات ===== */
+const salon40 = openSalonModal;
+openSalonModal = async id => {
+  await salon40(id);
+  if (session.role !== 'client') return;
+  const b = db.barbers.find(x => x.id === id), lat = Number(b?.coords?.lat), lng = Number(b?.coords?.lng);
+  if (b?.coords && Number.isFinite(lat) && Number.isFinite(lng) && !el('goThere'))
+    el('modalCard').insertAdjacentHTML('beforeend', `<a id="goThere" class="btn block text-center w-full py-2 text-xs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}">🧭 الاتجاهات للصالون</a>`);
+  if (el('apDay')) { addLastShift(b); await loadSlots(id); }
+};
+
+/* ===== الإجازات وكلمة السر وحذف الحساب ===== */
+async function setHolidays(days, msg) {
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4 - 864e5).toISOString().slice(0, 10);
+  if (await patch({ holidays: [...new Set(days)].filter(d => d >= today).sort() }, msg)) openModal('settings');
+}
+async function holidayList() { return list((await sb.from('salons').select('holidays').eq('id', session.id).single()).data?.holidays); }
+async function addHoliday() {
+  const d = el('holDay').value;
+  if (!d) return showToast('اختار التاريخ');
+  const booked = appts.filter(a => new Date(a.at).toLocaleDateString('en-CA') === d).length;
+  await setHolidays([...await holidayList(), d], booked ? `اتسجلت الإجازة، وفيه ${booked} ميعاد محجوز في اليوم ده لازم تلغيه` : 'اتسجلت الإجازة');
+}
+async function removeHoliday(d) { await setHolidays((await holidayList()).filter(x => x !== d), 'اتشالت الإجازة'); }
+async function checkPassword(password) {
+  const { data } = await sb.auth.getUser();
+  const { error } = await sb.auth.signInWithPassword({ email: data?.user?.email, password });
+  return !error;
+}
+async function changeMyPassword() {
+  const old = el('oldPass').value, password = el('newPass').value;
+  if (password.length < 6) return showToast('كلمة السر الجديدة 6 حروف على الأقل');
+  if (!await checkPassword(old)) return showToast('كلمة السر الحالية غلط');
+  const { error } = await sb.auth.updateUser({ password });
+  showToast(error ? 'تعذر التغيير: ' + error.message : 'اتغيرت كلمة السر');
+  if (!error) el('oldPass').value = el('newPass').value = '';
+}
+async function deleteAccount() {
+  if (!el('oldPass').value) return showToast('اكتب كلمة السر الحالية فوق الأول');
+  if (!await checkPassword(el('oldPass').value)) return showToast('كلمة السر غلط');
+  if (!await ask('هيتمسح حسابك وحجوزاتك نهائياً ومفيش رجوع. متأكد؟')) return;
+  const { data, error } = await sb.rpc('delete_me');
+  if (error || !data) return showToast('تعذر الحذف' + (error ? ': ' + error.message : ''));
+  await logout();
+  showToast('اتمسح الحساب');
+}
+const open40 = openModal;
+openModal = async type => {
+  await open40(type);
+  if (type !== 'settings') return;
+  const add = html => el('modalCard').insertAdjacentHTML('beforeend', html);
+  if (session.role === 'barber') {
+    const days = await holidayList();
+    add(`<div class="card p-3 space-y-2 text-xs"><b>إجازة بتاريخ معين</b><input id="holDay" type="date" class="input"><button class="btn w-full py-2" onclick="addHoliday()">إضافة إجازة</button>${days.map(d => `<div class="flex justify-between items-center"><span>${esc(d)}</span><button class="btn px-3" onclick="removeHoliday('${esc(d)}')">🗑️</button></div>`).join('')}</div>`);
+  }
+  add(`<div class="card p-3 space-y-2 text-xs"><b>تغيير كلمة السر</b><input id="oldPass" type="password" class="input" placeholder="كلمة السر الحالية"><input id="newPass" type="password" class="input" placeholder="كلمة السر الجديدة"><button class="btn w-full py-2" onclick="changeMyPassword()">تغيير</button></div>`
+    + (session.role === 'admin' ? '' : '<button class="btn w-full py-2 text-xs" style="color: var(--danger)" onclick="deleteAccount()">حذف الحساب نهائياً</button>'));
+};
+</script>
+<script>
+/* ===== رسايل من البرنامج (زي: الصالون حذف حسابه) ===== */
+let noticeOpen = false;
+const load50 = loadData;
+loadData = async () => {
+  await load50();
+  if (session?.role !== 'client') return;
+  const key = 'halaqi_notice_' + session.id;
+  const items = list((await sb.from('notices').select('id,body').order('id', { ascending: false }).limit(10)).data);
+  items.forEach(n => db.notifications.unshift({ id: 0, text: n.body, read: true }));
+  const fresh = items.filter(n => n.id > Number(localStorage.getItem(key) || 0));
+  if (!fresh.length || noticeOpen) return;
+  noticeOpen = true;
+  dialog(fresh.map(n => n.body).join(' • '), undefined, true).then(() => { localStorage.setItem(key, fresh[0].id); noticeOpen = false; });
+};
+pullSupabase = loadData;
 </script>
 </body>
 </html>
