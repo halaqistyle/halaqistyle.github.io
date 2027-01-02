@@ -3374,5 +3374,104 @@ renderRoleContent = () => {
   }
 };
 </script>
+<script>
+liveRpc.push('code_percent');
+const rows = async q => list((await q).data);
+const done = (error, ok) => { showToast(error ? 'تعذر التنفيذ: ' + error.message : ok); return !error; };
+const nameOf = id => (db.allUsers || []).find(u => u.id === id)?.username || db.barbers.find(b => b.id === id)?.name || 'مستخدم';
+const pic = file => shrink(file, 220000);
+/* الإيصالات */
+async function sendReceipt(kind, salon, input) {
+  const file = input.files[0];
+  if (!file) return;
+  const extra = kind === 'sub' ? { months: +el('rcMonths').value, code: el('rcCode').value.trim().toUpperCase() || null } : {};
+  const { error } = await sb.from('receipts').insert({ kind, salon_id: salon, payer: session.id, photo: await pic(file), ...extra });
+  done(error, 'الإيصال اتبعت، مستني التأكيد');
+}
+async function showReceipts(kind) {
+  const all = await rows(sb.from('receipts').select('*').eq('kind', kind).order('id', { ascending: false }).limit(20));
+  const state = { pending: '⏳ مستني', ok: '✅ متأكد', no: '❌ مرفوض' };
+  panel(kind === 'sub' ? '🧾 سجل المدفوعات' : '🧾 إيصالات العربون', all.map(r => `<div class="card p-3 text-xs space-y-2"><b>${esc(nameOf(kind === 'sub' ? r.salon_id : r.payer))}</b><div>${Number(r.amount)} ج.م${r.months ? ' • ' + Number(r.months) + ' شهر' : ''}${r.code ? ' • كود ' + esc(r.code) : ''} • ${state[r.status] || ''}</div><img src="${esc(r.photo)}" class="w-full rounded-lg" alt="إيصال">${r.status === 'pending' ? `<div class="flex gap-2"><button class="btn btn-gold flex-1" onclick="judge(${Number(r.id)},'ok','${kind}','${esc(r.salon_id)}',${Number(r.months) || 0})">تأكيد</button><button class="btn flex-1" onclick="judge(${Number(r.id)},'no','${kind}')">رفض</button></div>` : ''}</div>`).join('') || '<div class="text-xs">مفيش إيصالات</div>');
+}
+async function judge(id, status, kind, salon, months) {
+  if (!await ask(status === 'ok' ? 'تأكد إن الفلوس وصلتك. تأكيد؟' : 'ترفض الإيصال؟')) return;
+  const { data, error } = await sb.from('receipts').update({ status }).eq('id', id).eq('status', 'pending').select('id');
+  if (error || !data?.length) return showToast('تعذر التنفيذ');
+  if (kind === 'sub' && status === 'ok') done((await sb.rpc('add_months', { target: salon, m: months })).error, 'تم تفعيل الاشتراك');
+  showReceipts(kind);
+}
+async function checkCode() {
+  const p = Number((await sb.rpc('code_percent', { c: el('rcCode').value })).data) || 0;
+  el('rcInfo').textContent = p ? `خصم ${p}%، المطلوب ${Math.round(prices[el('rcMonths').value] * (100 - p) / 100)} ج.م` : 'المطلوب ' + prices[el('rcMonths').value] + ' ج.م';
+}
+const planB2 = showMyPlan;
+showMyPlan = () => {
+  planB2();
+  el('modalCard').insertAdjacentHTML('beforeend', `<div class="card p-3 space-y-2 text-xs"><b>ابعت إيصال التحويل</b><select id="rcMonths" class="input" onchange="checkCode()"><option value="1">شهر</option><option value="6">6 شهور</option><option value="12">سنة</option></select><input id="rcCode" class="input" placeholder="كود خصم (اختياري)" onchange="checkCode()"><div id="rcInfo"></div><label class="btn btn-gold w-full py-2 text-center">📎 ارفع الإيصال<input type="file" accept="image/*" hidden onchange="sendReceipt('sub', session.id, this)"></label></div>`);
+};
+/* أكواد الخصم */
+async function showCodes() {
+  const all = await rows(sb.from('codes').select('*'));
+  panel('🏷️ أكواد الخصم', '<input id="cdName" class="input" placeholder="الكود، مثلاً EID20"><input id="cdPct" type="number" class="input" placeholder="نسبة الخصم %"><button class="btn btn-gold w-full py-2" onclick="addCode()">إضافة</button>' + all.map(c => `<button class="btn w-full py-2 text-xs" onclick="dropCode('${esc(c.code)}')">🗑️ ${esc(c.code)} - ${Number(c.percent)}%</button>`).join(''));
+}
+async function addCode() { const { error } = await sb.from('codes').insert({ code: el('cdName').value.trim().toUpperCase(), percent: +el('cdPct').value }); if (done(error, 'تم')) showCodes(); }
+async function dropCode(c) { if (await ask('تمسح الكود؟') && done((await sb.from('codes').delete().eq('code', c)).error, 'تم')) showCodes(); }
+/* الباقات والعربون */
+async function showPacks() {
+  const [packs, subs, salon] = await Promise.all([rows(sb.from('packages').select('*').eq('salon_id', session.id)), rows(sb.from('client_packages').select('*').eq('salon_id', session.id)), sb.from('salons').select('deposit,deposit_number').eq('id', session.id).single()]);
+  panel('🎁 الباقات والعربون', `<div class="card p-3 space-y-2 text-xs"><b>عربون المواسم (0 = مقفول)</b><input id="dpAmount" type="number" min="0" class="input" value="${Number(salon.data?.deposit || 0)}"><input id="dpNumber" class="input" inputmode="tel" placeholder="رقم استلام العربون" value="${esc(salon.data?.deposit_number || '')}"><button class="btn btn-gold w-full py-2" onclick="saveDeposit()">حفظ</button><button class="btn w-full py-2" onclick="showReceipts('deposit')">إيصالات العربون</button></div>
+    <input id="pkName" class="input" placeholder="اسم الباقة، مثلاً باقة العريس"><input id="pkPrice" type="number" class="input" placeholder="السعر"><input id="pkUses" type="number" class="input" placeholder="عدد المرات"><button class="btn btn-gold w-full py-2 text-xs" onclick="addPack()">إضافة باقة</button>`
+    + packs.map(p => `<button class="btn w-full py-2 text-xs" onclick="dropPack(${Number(p.id)})">🗑️ ${esc(p.name)} - ${Number(p.price)} ج.م × ${Number(p.uses)}</button>`).join('')
+    + subs.map(c => `<div class="card p-3 text-xs flex justify-between items-center gap-2"><span>${esc(nameOf(c.client_id))}: ${esc(c.name)} (باقي ${Number(c.remaining)})</span><button class="btn px-3" onclick="usePack(${Number(c.id)},${c.active},${Number(c.remaining)})">${c.active ? 'خصم مرة' : 'تفعيل بعد الدفع'}</button></div>`).join(''));
+}
+async function saveDeposit() { done((await sb.from('salons').update({ deposit: Math.max(0, +el('dpAmount').value || 0), deposit_number: el('dpNumber').value.trim() }).eq('id', session.id)).error, 'تم الحفظ'); }
+async function addPack() { const { error } = await sb.from('packages').insert({ salon_id: session.id, name: el('pkName').value.trim(), price: +el('pkPrice').value, uses: +el('pkUses').value }); if (done(error, 'تمت الإضافة')) showPacks(); }
+async function dropPack(id) { if (await ask('تمسح الباقة؟') && done((await sb.from('packages').delete().eq('id', id)).error, 'تم')) showPacks(); }
+async function usePack(id, active, left) {
+  if (!await ask(active ? 'تخصم مرة من الباقة؟' : 'العميل دفع تمن الباقة؟')) return;
+  const q = sb.from('client_packages');
+  const { error } = await (!active ? q.update({ active: true }).eq('id', id) : left <= 1 ? q.delete().eq('id', id) : q.update({ remaining: left - 1 }).eq('id', id));
+  if (done(error, 'تم')) showPacks();
+}
+async function buyPack(salon, id) {
+  const p = (await rows(sb.from('packages').select('*').eq('id', id)))[0];
+  if (p && await ask(`تطلب ${p.name} بـ ${p.price} ج.م؟ الدفع للصالون.`)) done((await sb.from('client_packages').insert({ salon_id: salon, client_id: session.id, name: p.name, remaining: p.uses })).error, 'طلبك وصل للصالون');
+}
+const salonB2 = openSalonModal;
+openSalonModal = async id => {
+  await salonB2(id);
+  if (session.role !== 'client' || el('b2box')) return;
+  const [packs, mineP, salon] = await Promise.all([rows(sb.from('packages').select('*').eq('salon_id', id)), rows(sb.from('client_packages').select('*').eq('salon_id', id)), sb.from('salons').select('deposit,deposit_number').eq('id', id).single()]);
+  if (el('b2box')) return;
+  const dep = Number(salon.data?.deposit || 0);
+  el('modalCard').insertAdjacentHTML('beforeend', '<div id="b2box" class="space-y-2 text-xs">'
+    + (dep ? `<div class="card p-3 space-y-2">💰 الصالون طالب عربون ${dep} ج.م على <span dir="ltr">${esc(salon.data.deposit_number || '')}</span><label class="btn w-full py-2 text-center">📎 ارفع إيصال العربون<input type="file" accept="image/*" hidden onchange="sendReceipt('deposit','${esc(id)}',this)"></label></div>` : '')
+    + packs.map(p => `<button class="btn w-full py-2" onclick="buyPack('${esc(id)}',${Number(p.id)})">🎁 ${esc(p.name)} - ${Number(p.price)} ج.م (${Number(p.uses)} مرات)</button>`).join('')
+    + mineP.map(c => `<div class="card p-2">${esc(c.name)}: باقي ${Number(c.remaining)} ${c.active ? '' : '(مستني التفعيل)'}</div>`).join('') + '</div>');
+};
+/* إعلان لمنطقة */
+function showAreaAd() { const areas = [...new Set(db.barbers.map(b => b.area).filter(Boolean))]; panel('📍 إعلان لمنطقة', `<input id="aaText" class="input" placeholder="نص الإعلان"><select id="aaArea" class="input">${areas.map(a => `<option>${esc(a)}</option>`).join('')}</select><button class="btn btn-gold w-full py-2" onclick="sendAreaAd()">نشر</button>`); }
+async function sendAreaAd() { const body = el('aaText').value.trim(); if (body && done((await sb.from('ads').insert({ body, area: el('aaArea').value })).error, 'اتنشر')) closeModal(); }
+/* مساعدين الدعم */
+function showHelpers() { panel('🎧 مساعدين الدعم', '<input id="spName" class="input" placeholder="اسم المستخدم بالظبط"><button class="btn btn-gold w-full py-2" onclick="setHelper(true)">إضافة كمساعد</button><button class="btn w-full py-2" onclick="setHelper(false)">إلغاء الصلاحية</button>' + (db.allUsers || []).filter(u => u.is_support).map(u => `<div class="card p-2 text-xs">${esc(u.username)}</div>`).join('')); }
+async function setHelper(val) { const { data, error } = await sb.rpc('set_support', { uname: el('spName').value, val }); showToast(data && !error ? 'تم' : 'تعذر التنفيذ، راجع الاسم'); }
+let threadId = null;
+async function showDesk() {
+  const msgs = (await rows(sb.from('messages').select('id,thread_id,sender,body').order('id', { ascending: false }).limit(200))).reverse().filter(m => m.thread_id !== session.id);
+  const threads = new Map(msgs.map(m => [m.thread_id, m]));
+  panel('🎧 رد الدعم', threadId
+    ? '<button class="btn px-3" onclick="threadId=null;showDesk()">← المحادثات</button>' + msgs.filter(m => m.thread_id === threadId).map(m => `<div class="card p-2 text-xs"><b>${esc(m.sender)}</b><div>${esc(m.body || 'مرفق')}</div></div>`).join('') + '<input id="deskText" class="input" placeholder="ردك"><button class="btn btn-gold w-full py-2" onclick="deskReply()">إرسال</button>'
+    : [...threads].reverse().map(([id, m]) => `<button class="btn w-full py-2 text-xs" onclick="threadId='${esc(id)}';showDesk()">${esc(msgs.find(x => x.thread_id === id)?.sender)}: ${esc((m.body || 'مرفق').slice(0, 30))}</button>`).join('') || '<div class="text-xs">مفيش رسائل</div>');
+}
+async function deskReply() { const body = el('deskText').value.trim(); if (body && done((await sb.from('messages').insert({ thread_id: threadId, sender_id: session.id, sender: session.name, body })).error, 'اتبعت')) showDesk(); }
+const renderB2 = renderRoleContent;
+renderRoleContent = () => {
+  renderB2();
+  const tiles = el('roleContent').querySelector('.video-tiles'), add = html => tiles?.insertAdjacentHTML('beforeend', html);
+  if (session.role === 'admin') add(tile('🧾', 'المدفوعات', "showReceipts('sub')") + tile('🏷️', 'أكواد الخصم', 'showCodes()') + tile('📍', 'إعلان منطقة', 'showAreaAd()') + tile('🎧', 'مساعدين الدعم', 'showHelpers()'));
+  if (session.role === 'barber') add(tile('🎁', 'الباقات والعربون', 'showPacks()'));
+  if (session.role !== 'admin' && (db.allUsers || []).find(u => u.id === session.id)?.is_support) add(tile('🎧', 'رد الدعم', 'showDesk()'));
+};
+</script>
 </body>
 </html>
