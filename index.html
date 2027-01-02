@@ -3385,23 +3385,25 @@ async function sendReceipt(kind, salon, input) {
   const file = input.files[0];
   if (!file) return;
   const extra = kind === 'sub' ? { months: +el('rcMonths').value, code: el('rcCode').value.trim().toUpperCase() || null } : {};
-  const { error } = await sb.from('receipts').insert({ kind, salon_id: salon, payer: session.id, photo: await pic(file), ...extra });
-  done(error, 'الإيصال اتبعت، مستني التأكيد');
+  try {
+    const { error } = await sb.from('receipts').insert({ kind, salon_id: salon, payer: session.id, photo: await pic(file), ...extra });
+    done(error, 'الإيصال اتبعت، مستني التأكيد');
+  } catch { showToast('تعذر قراءة الصورة أو إرسال الإيصال'); }
+  input.value = '';
 }
 async function showReceipts(kind) {
-  const all = await rows(sb.from('receipts').select('*').eq('kind', kind).order('id', { ascending: false }).limit(20));
+  const list20 = () => sb.from('receipts').select('*').eq('kind', kind).order('id', { ascending: false });
+  const [waiting, judged] = await Promise.all([rows(list20().eq('status', 'pending')), rows(list20().neq('status', 'pending').limit(20))]);
+  const all = [...waiting, ...judged];
   const state = { pending: '⏳ مستني', ok: '✅ متأكد', no: '❌ مرفوض' };
-  panel(kind === 'sub' ? '🧾 سجل المدفوعات' : '🧾 إيصالات العربون', all.map(r => `<div class="card p-3 text-xs space-y-2"><b>${esc(nameOf(kind === 'sub' ? r.salon_id : r.payer))}</b><div>${Number(r.amount)} ج.م${r.months ? ' • ' + Number(r.months) + ' شهر' : ''}${r.code ? ' • كود ' + esc(r.code) : ''} • ${state[r.status] || ''}</div><img src="${esc(r.photo)}" class="w-full rounded-lg" alt="إيصال">${r.status === 'pending' ? `<div class="flex gap-2"><button class="btn btn-gold flex-1" onclick="judge(${Number(r.id)},'ok','${kind}','${esc(r.salon_id)}',${Number(r.months) || 0})">تأكيد</button><button class="btn flex-1" onclick="judge(${Number(r.id)},'no','${kind}')">رفض</button></div>` : ''}</div>`).join('') || '<div class="text-xs">مفيش إيصالات</div>');
+  panel(kind === 'sub' ? '🧾 سجل المدفوعات' : '🧾 إيصالات العربون', all.map(r => `<div class="card p-3 text-xs space-y-2"><b>${esc(nameOf(kind === 'sub' ? r.salon_id : r.payer))}</b><div>${Number(r.amount)} ج.م${r.months ? ' • ' + Number(r.months) + ' شهر' : ''}${r.code ? ' • كود ' + esc(r.code) : ''} • ${state[r.status] || ''}</div><img src="${esc(r.photo)}" class="w-full rounded-lg" alt="إيصال">${r.status === 'pending' ? `<div class="flex gap-2"><button class="btn btn-gold flex-1" onclick="judge(${Number(r.id)},'ok','${kind}')">تأكيد</button><button class="btn flex-1" onclick="judge(${Number(r.id)},'no','${kind}')">رفض</button></div>` : ''}</div>`).join('') || '<div class="text-xs">مفيش إيصالات</div>');
 }
-async function judge(id, status, kind, salon, months) {
+async function judge(id, status, kind) {
   if (!await ask(status === 'ok' ? 'تأكد إن الفلوس وصلتك. تأكيد؟' : 'ترفض الإيصال؟')) return;
-  const { data, error } = await sb.from('receipts').update({ status }).eq('id', id).eq('status', 'pending').select('id');
-  if (error || !data?.length) return showToast('تعذر التنفيذ');
-  if (kind === 'sub' && status === 'ok') done((await sb.rpc('add_months', { target: salon, m: months })).error, 'تم تفعيل الاشتراك');
-  showReceipts(kind);
+  if (await run(sb.rpc('judge_receipt', { rid: id, new_status: status }), 'تم')) showReceipts(kind);
 }
 async function checkCode() {
-  const p = Number((await sb.rpc('code_percent', { c: el('rcCode').value })).data) || 0;
+  const p = Number((await sb.rpc('code_percent', { c: el('rcCode').value.trim().toUpperCase() })).data) || 0;
   el('rcInfo').textContent = p ? `خصم ${p}%، المطلوب ${Math.round(prices[el('rcMonths').value] * (100 - p) / 100)} ج.م` : 'المطلوب ' + prices[el('rcMonths').value] + ' ج.م';
 }
 const planB2 = showMyPlan;
@@ -3422,16 +3424,14 @@ async function showPacks() {
   panel('🎁 الباقات والعربون', `<div class="card p-3 space-y-2 text-xs"><b>عربون المواسم (0 = مقفول)</b><input id="dpAmount" type="number" min="0" class="input" value="${Number(salon.data?.deposit || 0)}"><input id="dpNumber" class="input" inputmode="tel" placeholder="رقم استلام العربون" value="${esc(salon.data?.deposit_number || '')}"><button class="btn btn-gold w-full py-2" onclick="saveDeposit()">حفظ</button><button class="btn w-full py-2" onclick="showReceipts('deposit')">إيصالات العربون</button></div>
     <input id="pkName" class="input" placeholder="اسم الباقة، مثلاً باقة العريس"><input id="pkPrice" type="number" class="input" placeholder="السعر"><input id="pkUses" type="number" class="input" placeholder="عدد المرات"><button class="btn btn-gold w-full py-2 text-xs" onclick="addPack()">إضافة باقة</button>`
     + packs.map(p => `<button class="btn w-full py-2 text-xs" onclick="dropPack(${Number(p.id)})">🗑️ ${esc(p.name)} - ${Number(p.price)} ج.م × ${Number(p.uses)}</button>`).join('')
-    + subs.map(c => `<div class="card p-3 text-xs flex justify-between items-center gap-2"><span>${esc(nameOf(c.client_id))}: ${esc(c.name)} (باقي ${Number(c.remaining)})</span><button class="btn px-3" onclick="usePack(${Number(c.id)},${c.active},${Number(c.remaining)})">${c.active ? 'خصم مرة' : 'تفعيل بعد الدفع'}</button></div>`).join(''));
+    + subs.map(c => `<div class="card p-3 text-xs flex justify-between items-center gap-2"><span>${esc(nameOf(c.client_id))}: ${esc(c.name)} (باقي ${Number(c.remaining)})</span><button class="btn px-3" onclick="usePack(${Number(c.id)},${c.active})">${c.active ? 'خصم مرة' : 'تفعيل بعد الدفع'}</button></div>`).join(''));
 }
 async function saveDeposit() { done((await sb.from('salons').update({ deposit: Math.max(0, +el('dpAmount').value || 0), deposit_number: el('dpNumber').value.trim() }).eq('id', session.id)).error, 'تم الحفظ'); }
 async function addPack() { const { error } = await sb.from('packages').insert({ salon_id: session.id, name: el('pkName').value.trim(), price: +el('pkPrice').value, uses: +el('pkUses').value }); if (done(error, 'تمت الإضافة')) showPacks(); }
 async function dropPack(id) { if (await ask('تمسح الباقة؟') && done((await sb.from('packages').delete().eq('id', id)).error, 'تم')) showPacks(); }
-async function usePack(id, active, left) {
+async function usePack(id, active) {
   if (!await ask(active ? 'تخصم مرة من الباقة؟' : 'العميل دفع تمن الباقة؟')) return;
-  const q = sb.from('client_packages');
-  const { error } = await (!active ? q.update({ active: true }).eq('id', id) : left <= 1 ? q.delete().eq('id', id) : q.update({ remaining: left - 1 }).eq('id', id));
-  if (done(error, 'تم')) showPacks();
+  if (done((await sb.rpc('use_pack', { pid: id, activate: !active })).error, 'تم')) showPacks();
 }
 async function buyPack(salon, id) {
   const p = (await rows(sb.from('packages').select('*').eq('id', id)))[0];
