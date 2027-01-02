@@ -1380,7 +1380,7 @@
 /* تخزين مؤقت: البيانات اللي مش بتتغير كتير ماتتحملش كل 10 ثواني */
 const memo = new Map();
 const MINUTES = { salon_avatars: 30, profiles: 5, app_settings: 2, ads: 1, visits: 2, salon_extra: 2, salon_info: 2, salons: 0.5, appointments: 0.5, wait_minutes: 0.5 };
-const liveRpc = ['queue_counts', 'my_bookings', 'taken_slots', 'taken_staff', 'my_clients', 'salon_reviews', 'salon_rating', 'ping'];
+const liveRpc = ['queue_counts', 'my_bookings', 'taken_slots', 'taken_staff', 'my_clients', 'salon_reviews', 'salon_rating', 'ping', 'visit_counts', 'free_slots'];
 async function cachedFetch(input, init = {}) {
   const url = new URL(typeof input === 'string' ? input : input.url), method = (init.method || 'GET').toUpperCase();
   const rpc = url.pathname.includes('/rest/v1/rpc/'), name = url.pathname.split('/').pop();
@@ -1434,7 +1434,7 @@ async function loadData() {
   db = defaultDB();
   db.barbers = salons.map(s => {
     const n = Number(counts.find(c => c.salon_id === s.id)?.n || 0);
-    const rows = queue.filter(q => q.salon_id === s.id).map(q => ({ id: String(q.id), clientName: q.client_name + (q.service ? ' • ' + q.service : '') + (q.staff ? ' • مع ' + q.staff : '') + (q.people > 1 ? ' • ' + q.people + ' أفراد' : '') + (q.note ? ' • ✂️ ' + q.note : ''), clientId: q.client_id }));
+    const rows = queue.filter(q => q.salon_id === s.id).map(q => ({ id: String(q.id), clientName: q.client_name + (q.service ? ' • ' + q.service : '') + (q.staff ? ' • مع ' + q.staff : '') + (q.people > 1 ? ' • ' + q.people + ' أفراد' : '') + (q.note ? ' • ✂️ ' + q.note : '') + (q.coming ? ' • 🚶 في الطريق' : ''), clientId: q.client_id }));
     return { ...s, queue: s.id === uid || me.is_admin ? rows : Array(n).fill({}), services: s.services || [], gallery: galleryCache.get(s.id) || [], timer: s.timer || { running: false } };
   });
   db.clients = profiles.filter(p => p.role === 'client' && !p.is_admin);
@@ -1631,7 +1631,15 @@ async function enablePush() {
   } catch (e) { showToast('تعذر التفعيل: ' + e.message); }
 }
 const logout1 = logout;
-logout = async () => { if (session) await sb.from('push_subs').delete().eq('user_id', session.id); await logout1(); };
+// يشيل اشتراك الموبايل ده بس، وباقي موبايلات الحساب تفضل شغالة
+async function dropPush() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  const sub = await reg?.pushManager?.getSubscription();
+  if (sub) await sb.from('push_subs').delete().eq('user_id', session.id).eq('endpoint', sub.endpoint);
+  localStorage.removeItem('halaqi_push_' + session.id);
+  return sub;
+}
+logout = async () => { if (session) await dropPush().catch(() => {}); await logout1(); };
 </script>
 <script>
 async function loadGallery(id) {
@@ -1684,7 +1692,7 @@ function waitCards() {
     if (!b) return '';
     const live = t?.running && t.endAt > Date.now();
     const time = !ahead ? 'دورك دلوقتي ✂️' : `حوالي ${waits[k.salon_id] || ahead * 20} دقيقة`;
-    return `<div class="card p-4 text-center space-y-1"><div class="text-xs">⏱️ الوقت المتبقي على دورك تقريباً في ${esc(b.name)}</div><div class="font-black text-2xl" style="color: var(--gold);">${time}</div><div class="text-xs">قدامك ${ahead}</div><button class="btn px-4 py-1.5 text-xs" onclick="cancelBooking(${Number(k.id)})">إلغاء الحجز</button></div>`;
+    return `<div class="card p-4 text-center space-y-1"><div class="text-xs">⏱️ الوقت المتبقي على دورك تقريباً في ${esc(b.name)}</div><div class="font-black text-2xl" style="color: var(--gold);">${time}</div><div class="text-xs">قدامك ${ahead}</div><button class="btn btn-gold px-4 py-1.5 text-xs" onclick="onWay('queue',${Number(k.id)})">🚶 أنا في الطريق</button> <button class="btn px-4 py-1.5 text-xs" onclick="cancelBooking(${Number(k.id)})">إلغاء الحجز</button></div>`;
   }).join('');
 }
 const render3 = renderRoleContent;
@@ -1980,7 +1988,7 @@ openSalonModal = async id => {
 };
 async function cancelAppt(id) { if (await ask('تلغي الميعاد؟') && await run(sb.from('appointments').delete().eq('id', id), 'تم الإلغاء')) { if (session.role === 'barber') showAppts(); else renderRoleContent(); } }
 async function finishAppt(id) { if (await ask('الميعاد خلص؟') && await run(sb.rpc('finish_appt', { aid: id }), 'تم')) showAppts(); }
-const apptCard = a => `<div class="card p-3 text-xs space-y-2"><b>${esc(session.role === 'barber' ? a.client_name : db.barbers.find(b => b.id === a.salon_id)?.name || 'صالون')}</b><div>📅 ${when(a.at)}${a.service ? ' • ' + esc(a.service) : ''}${a.people > 1 ? ' • ' + Number(a.people) + ' أفراد' : ''}${a.note ? ' • ✂️ ' + esc(a.note) : ''}</div><div class="flex gap-2">${session.role === 'barber' ? `<button class="btn btn-gold px-3 py-1" onclick="finishAppt(${Number(a.id)})">تم</button>` : ''}<button class="btn px-3 py-1" onclick="cancelAppt(${Number(a.id)})">إلغاء</button></div></div>`;
+const apptCard = a => `<div class="card p-3 text-xs space-y-2"><b>${esc(session.role === 'barber' ? a.client_name : db.barbers.find(b => b.id === a.salon_id)?.name || 'صالون')}</b><div>📅 ${when(a.at)}${a.service ? ' • ' + esc(a.service) : ''}${a.people > 1 ? ' • ' + Number(a.people) + ' أفراد' : ''}${a.note ? ' • ✂️ ' + esc(a.note) : ''}${a.coming ? ' • 🚶 في الطريق' : ''}</div><div class="flex gap-2">${session.role === 'client' && !a.coming ? `<button class="btn btn-gold px-3 py-1" onclick="onWay('appt',${Number(a.id)})">🚶 أنا في الطريق</button>` : ''}${session.role === 'barber' ? `<button class="btn btn-gold px-3 py-1" onclick="finishAppt(${Number(a.id)})">تم</button>` : ''}<button class="btn px-3 py-1" onclick="cancelAppt(${Number(a.id)})">إلغاء</button></div></div>`;
 function showAppts() { currentModal = null; openRawModal(titleBar('📅 المواعيد') + (appts.map(apptCard).join('') || '<div class="text-xs">مفيش مواعيد</div>')); }
 async function showReport() {
   const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
@@ -2021,11 +2029,11 @@ const load9 = loadData;
 loadData = async () => {
   await load9();
   if (!session) return;
-  const [info, set, v] = await Promise.all([sb.rpc('salon_info'), sb.from('app_settings').select('loyalty'), session.role === 'admin' ? { data: [] } : sb.from('visits').select('salon_id,client_id').limit(1000)]);
+  const [info, set, v] = await Promise.all([sb.rpc('salon_info'), sb.from('app_settings').select('loyalty'), session.role === 'admin' ? { data: [] } : sb.rpc('visit_counts')]);
   list(info.data).forEach(x => { const b = db.barbers.find(s => s.id === x.id); if (b) Object.assign(b, x); });
   loyalty = !!list(set.data)[0]?.loyalty;
   myVisits = {};
-  list(v.data).forEach(x => { const k = session.role === 'barber' ? x.client_id : x.salon_id; myVisits[k] = (myVisits[k] || 0) + 1; });
+  list(v.data).forEach(x => { myVisits[x.k] = Number(x.n); });
   if (loyalty && session.role === 'barber') mine()?.queue.forEach(q => { if (q.clientId && (myVisits[q.clientId] || 0) % 6 === 5) q.clientName += ' 🎁 خصم 50%'; });
 };
 pullSupabase = loadData;
@@ -2541,7 +2549,7 @@ showAds = async () => {
   currentModal = null;
   const { data, error } = await sb.from('video_ads').select('*').order('id', { ascending: false });
   if (error) return showToast('شغل ملف SQL الأول: ' + error.message);
-  openRawModal(head('إعلانات الفيديو') + `<label class="text-xs">الفيديو (أقصى حجم 50MB)<input id="adFile" type="file" accept="video/mp4,video/webm,video/quicktime" class="input"></label>
+  openRawModal(head('إعلانات الفيديو') + `<label class="text-xs">الفيديو (أقصى حجم 10MB)<input id="adFile" type="file" accept="video/mp4,video/webm,video/quicktime" class="input"></label>
     <label class="text-xs">يظهر كام مرة في اليوم لكل مستخدم<input id="adTimes" type="number" min="1" max="20" value="2" class="input"></label>
     <button id="adSend" class="btn btn-gold w-full py-2 text-xs" onclick="uploadAd()">إرسال</button>`
     + data.map(a => `<div class="card p-3 text-xs space-y-2"><video src="${esc(a.url)}" controls preload="metadata" style="width:100%; max-height:160px"></video><div>${Number(a.per_day)} مرات في اليوم</div>${act('حذف الإعلان', `deleteAd(${Number(a.id)})`)}</div>`).join(''));
@@ -2549,11 +2557,11 @@ showAds = async () => {
 async function uploadAd() {
   const file = el('adFile').files[0], per_day = Math.round(+el('adTimes').value), button = el('adSend');
   if (!file) return showToast('اختار الفيديو');
-  if (file.size > 50 * 1024 * 1024) return showToast('الفيديو أكبر من 50MB');
+  if (file.size > 10 * 1024 * 1024) return showToast('الفيديو أكبر من 10MB');
   if (!(per_day >= 1 && per_day <= 20)) return showToast('اكتب عدد من 1 لـ 20');
   button.disabled = true; button.textContent = 'جاري الرفع...';
   const path = Date.now() + '.' + (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const up = await sb.storage.from('ad-videos').upload(path, file, { contentType: file.type });
+  const up = await sb.storage.from('ad-videos').upload(path, file, { contentType: file.type, cacheControl: '31536000' });
   let error = up.error;
   if (!error) {
     ({ error } = await sb.from('video_ads').insert({ path, per_day, url: sb.storage.from('ad-videos').getPublicUrl(path).data.publicUrl }));
@@ -2709,10 +2717,7 @@ const pushOn = () => localStorage.getItem(pushKey()) === '1' && window.Notificat
 const enable18 = enablePush;
 enablePush = async () => {
   if (pushOn()) {
-    const reg = await navigator.serviceWorker.getRegistration();
-    await (await reg?.pushManager.getSubscription())?.unsubscribe();
-    await sb.from('push_subs').delete().eq('user_id', session.id);
-    localStorage.removeItem(pushKey());
+    await (await dropPush())?.unsubscribe();
     showToast('الإشعارات اتقفلت');
   } else {
     await enable18();
@@ -3043,6 +3048,82 @@ document.addEventListener('click', e => {
   e.stopPropagation();
   openZoom(img.src);
 }, true);
+</script>
+<script>
+/* ===== المواعيد الفاضية حسب الخدمة وعدد الأفراد ===== */
+let slotRun = 0;
+async function loadSlots(id) {
+  const day = el('apDay'), box = el('apTime');
+  if (!day || !box) return;
+  const run = ++slotRun;
+  box.innerHTML = '<option value="">جاري التحميل...</option>';
+  const { data, error } = await sb.rpc('free_slots', { s: id, d: day.value, st: val('stf'), svc: val('svc'), ppl: +val('ppl') || 1 });
+  if (run !== slotRun || el('apTime') !== box) return;
+  if (error) { box.innerHTML = '<option value="">تعذر تحميل المواعيد</option>'; return; }
+  box.innerHTML = list(data).map(t => `<option value="${esc(t)}">${new Date(t).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })}</option>`).join('') || '<option value="">مفيش وقت فاضي يكفي في اليوم ده</option>';
+}
+const salon30 = openSalonModal;
+openSalonModal = async id => {
+  await salon30(id);
+  if (session.role !== 'client' || !el('apDay')) return;
+  ['apDay', 'stf', 'svc', 'ppl'].forEach(k => { if (el(k)) el(k).onchange = () => loadSlots(id); });
+  await loadSlots(id);
+};
+const rebook30 = rebook;
+rebook = async () => { await rebook30(); el('svc')?.dispatchEvent(new Event('change')); };
+
+/* ===== أنا في الطريق ===== */
+async function onWay(kind, rid) {
+  const { data, error } = await sb.rpc('on_way', { kind, rid });
+  showToast(data && !error ? 'بلغنا الصالون إنك في الطريق' : 'تعذر الإرسال');
+  if (data && !error) { await loadData(); renderRoleContent(); }
+}
+
+/* ===== مين اللي اشتغل ===== */
+function pickStaff(names) {
+  return new Promise(done => {
+    const { back, box } = sheet('مين اللي اشتغل؟');
+    [...names, 'إلغاء'].forEach((name, i) => {
+      const b = document.createElement('button');
+      b.className = 'btn px-3 py-3';
+      b.textContent = name;
+      b.onclick = () => { back.remove(); done(i === names.length ? null : name); };
+      box.appendChild(b);
+    });
+  });
+}
+async function whoServed(table, id) {
+  const { data } = await sb.from(table).select('staff').eq('id', id).single();
+  const names = mine()?.staff || [];
+  if (data?.staff) return data.staff;
+  if (names.length > 1) return pickStaff(names);
+  return names[0] || '';
+}
+serveNextClient = async () => {
+  const first = mine()?.queue[0];
+  if (!first) return showToast('الطابور فارغ');
+  if (!await ask('تنهي دور ' + first.clientName + '؟')) return;
+  const who = await whoServed('queue', Number(first.id));
+  if (who === null) return;
+  const { error } = await sb.rpc('serve_entry', { qid: Number(first.id), who });
+  if (error) return showToast('تعذر التنفيذ: ' + error.message);
+  await loadData(); openModal('barberQueue');
+};
+finishAppt = async id => {
+  if (!await ask('الميعاد خلص؟')) return;
+  const who = await whoServed('appointments', id);
+  if (who !== null && await run(sb.rpc('finish_appt', { aid: id, who }), 'تم')) showAppts();
+};
+const report30 = showReport;
+showReport = async () => {
+  await report30();
+  const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
+  const { data, error } = await sb.from('visits').select('staff,price').eq('salon_id', session.id).gte('created_at', month.toISOString()).limit(1000);
+  if (error || !data.length) return;
+  const by = new Map();
+  data.forEach(x => { const k = x.staff || 'غير محدد', t = by.get(k) || [0, 0]; by.set(k, [t[0] + 1, t[1] + Number(x.price)]); });
+  el('modalCard').insertAdjacentHTML('beforeend', `<div class="card p-3 space-y-2 text-xs"><b>كل حلاق الشهر ده</b>${[...by].map(([n, [count, sum]]) => `<div class="flex justify-between"><span>${esc(n)}</span><span>${count} زبون • ${sum} ج.م</span></div>`).join('')}</div>`);
+};
 </script>
 </body>
 </html>
