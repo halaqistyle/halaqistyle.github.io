@@ -3273,5 +3273,106 @@ loadData = async () => {
 };
 pullSupabase = loadData;
 </script>
+<script>
+liveRpc.push('admin_stats', 'admin_backup');
+let myNotes = [], salonFilter = 'all';
+const seenNotes = new Set();
+const loadB1 = loadData;
+loadData = async () => {
+  await loadB1();
+  if (session?.role !== 'client') { myNotes = []; return; }
+  myNotes = list((await sb.from('notes').select('*').order('id', { ascending: false }).limit(10)).data);
+  myNotes.filter(n => !seenNotes.has(n.id)).forEach(n => { seenNotes.add(n.id); showToast(n.body); });
+};
+pullSupabase = loadData;
+async function dropNote(id) { await sb.from('notes').delete().eq('id', id); myNotes = myNotes.filter(n => n.id !== id); renderRoleContent(); }
+/* فلترة الصالونات */
+const isOpenNow = b => {
+  const now = new Date(), t = now.toTimeString().slice(0, 5), from = b.open_from || '00:00', to = b.open_to || '23:59';
+  return b.is_open !== false && now.getDay() !== b.off_day && (from < to ? t >= from && t < to : t >= from || t < to);
+};
+const cheapest = b => Math.min(...(b.services || []).map(s => Number(toLatin(String(s.price)).replace(/\D/g, '')) || Infinity), Infinity);
+function applyFilter() {
+  const box = el('clientSalonList');
+  if (!box) return;
+  const cards = db.barbers.map(b => ({ b, card: box.querySelector(`[onclick*="'${b.id}'"]`)?.closest('.card') })).filter(x => x.card);
+  if (salonFilter === 'rating') cards.sort((x, y) => (y.b.average || 0) - (x.b.average || 0));
+  if (salonFilter === 'price') cards.sort((x, y) => (cheapest(x.b) === cheapest(y.b) ? 0 : cheapest(x.b) - cheapest(y.b)));
+  cards.forEach(({ b, card }) => { card.style.display = salonFilter === 'open' && !isOpenNow(b) ? 'none' : ''; card.parentElement.appendChild(card); });
+}
+const listB1 = renderClientSalonList;
+renderClientSalonList = preset => { listB1(preset); applyFilter(); };
+function setFilter(f) { salonFilter = f; renderRoleContent(); }
+/* صورة القصة وقايمة الانتظار */
+const salonB1 = openSalonModal;
+openSalonModal = async id => {
+  await salonB1(id);
+  if (session.role !== 'client' || el('cutPhoto')) return;
+  el('modalCard').insertAdjacentHTML('beforeend', `<label class="btn w-full py-2 text-xs text-center">📷 ارفع صورة القصة اللي عايزها<input id="cutPhoto" type="file" accept="image/*" hidden onchange="sendCut('${esc(id)}', this.files[0])"></label>
+    <button class="btn w-full py-2 text-xs" onclick="joinWait('${esc(id)}')">⏳ اليوم مليان؟ بلغني لو فضي ميعاد</button>`);
+};
+async function sendCut(id, file) {
+  if (!file) return;
+  try {
+    const { error } = await sb.from('cut_photos').upsert({ salon_id: id, client_id: session.id, photo: await shrink(file, 180000), created_at: new Date().toISOString() });
+    showToast(error ? 'تعذر الإرسال: ' + error.message : 'الصورة وصلت للصالون');
+  } catch { showToast('تعذر قراءة الصورة'); }
+}
+async function joinWait(id) {
+  const day = el('apDay')?.value || new Date().toLocaleDateString('en-CA');
+  const { error } = await sb.from('waitlist').insert({ salon_id: id, client_id: session.id, day });
+  showToast(!error ? 'هنبلغك لو فضي ميعاد يوم ' + day : error.code === '23505' ? 'إنت مسجل في قايمة الانتظار' : 'تعذر التسجيل: ' + error.message);
+}
+/* الحلاق */
+const panel = (title, body) => { currentModal = null; openRawModal(titleBar(title) + body); };
+async function showCuts() {
+  const { data, error } = await sb.from('cut_photos').select('*').order('created_at', { ascending: false }).limit(20);
+  if (error) return showToast('تعذر التحميل: ' + error.message);
+  panel('📷 صور القصات المطلوبة', list(data).map(c => `<div class="card p-2 text-xs space-y-1"><b>${esc((db.allUsers || []).find(u => u.id === c.client_id)?.username || 'عميل')}</b><img src="${esc(c.photo)}" class="w-full rounded-lg" alt="القصة"></div>`).join('') || '<div class="text-xs">مفيش صور</div>');
+}
+function showWinback() {
+  panel('💌 رسالة للغايبين', '<textarea id="wbText" class="input" maxlength="200" placeholder="وحشتنا! خصم 20% الأسبوع ده"></textarea><label class="text-xs">اللي ماجوش من كام يوم<input id="wbDays" type="number" min="7" value="30" class="input"></label><button class="btn btn-gold w-full py-2" onclick="sendWinback()">إرسال</button>');
+}
+async function sendWinback() {
+  const msg = el('wbText').value.trim(), days = +el('wbDays').value;
+  if (!msg || days < 7) return showToast('اكتب الرسالة، وأقل مدة 7 أيام');
+  const { data, error } = await sb.rpc('winback', { msg, days });
+  showToast(error ? 'تعذر الإرسال: ' + error.message : `اتبعتت لـ ${Number(data) || 0} عميل`);
+}
+/* المبرمج */
+async function showStats() {
+  const { data, error } = await sb.rpc('admin_stats');
+  if (error || !data) return showToast('شغل ملف SQL الأول');
+  const chart = (title, key) => { const max = Math.max(1, ...list(data.months).map(m => m[key])); return `<div class="card p-3 text-xs"><b>${title}</b><div class="flex gap-2 items-end" style="height:130px">${list(data.months).map(m => `<div style="flex:1;text-align:center"><div>${Number(m[key])}</div><div style="height:${Math.round(m[key] / max * 80)}px;background:var(--gold);border-radius:6px 6px 0 0"></div><div>${esc(m.m)}</div></div>`).join('')}</div></div>`; };
+  const names = (title, rows) => `<div class="card p-3 text-xs"><b>${title}</b><div>${list(rows).map(esc).join('، ') || 'مفيش'}</div></div>`;
+  panel('📈 النمو', chart('الزيارات', 'visits') + chart('المستخدمين الجداد', 'users') + names('⏰ اشتراكهم هيخلص خلال 5 أيام', data.ending) + names('😴 صالونات خاملة من أسبوعين', data.idle));
+}
+async function backup() {
+  const { data, error } = await sb.rpc('admin_backup');
+  if (error || !data) return showToast('شغل ملف SQL الأول');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  a.download = `halaqi-backup-${new Date().toLocaleDateString('en-CA')}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const renderB1 = renderRoleContent;
+renderRoleContent = () => {
+  renderB1();
+  const main = el('roleContent'), tiles = main.querySelector('.video-tiles'), add = html => main.insertAdjacentHTML('afterbegin', html);
+  if (session.role === 'admin') tiles?.insertAdjacentHTML('beforeend', tile('📈', 'النمو', 'showStats()') + tile('💾', 'نسخة احتياطية', 'backup()'));
+  if (session.role === 'barber') {
+    tiles?.insertAdjacentHTML('beforeend', tile('📷', 'صور القصات', 'showCuts()') + tile('💌', 'رسالة للغايبين', 'showWinback()'));
+    const left = (new Date(mine()?.paid_until) - Date.now()) / 864e5;
+    if (left > 0 && left <= 5) add(`<button class="btn btn-gold w-full py-3 text-xs" onclick="showMyPlan()">⏰ اشتراكك هيخلص خلال ${Math.ceil(left)} يوم، جدد دلوقتي</button>`);
+  }
+  if (session.role === 'client') {
+    const box = el('clientSalonList');
+    box?.insertAdjacentHTML('beforebegin', `<div class="flex gap-1 flex-wrap">${[['all', 'الكل'], ['open', 'مفتوح دلوقتي'], ['rating', 'الأعلى تقييم'], ['price', 'الأرخص']].map(([k, n]) => `<button class="btn px-3 text-xs ${salonFilter === k ? 'btn-gold' : ''}" onclick="setFilter('${k}')">${n}</button>`).join('')}</div>`);
+    add(myNotes.map(n => `<div class="card p-3 text-xs flex justify-between items-center gap-2"><span><b>${esc(db.barbers.find(b => b.id === n.salon_id)?.name || 'صالون')}:</b> ${esc(n.body)}</span><button class="btn px-3" aria-label="مسح" onclick="dropNote(${Number(n.id)})">✕</button></div>`).join(''));
+    applyFilter();
+  }
+};
+</script>
 </body>
 </html>
